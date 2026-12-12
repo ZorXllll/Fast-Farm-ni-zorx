@@ -1,0 +1,437 @@
+local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/ZorXllll/Zorx-UI-Library-V2/refs/heads/main/ZorX-Private"))()
+
+local Players = game:GetService("Players")
+local localPlayer = Players.LocalPlayer
+
+local window = library:AddWindow("ZorX-Private newww | Welcome, " .. localPlayer.DisplayName, {
+    title_bar = {Color3.fromRGB(128, 128, 128), Color3.fromRGB(0, 0, 0), Color3.fromRGB(0, 0, 0)},
+    title_bar_transparency = 0.2,
+    background = {Color3.fromRGB(40, 40, 40), Color3.fromRGB(0, 0, 0), Color3.fromRGB(80, 80, 80)},
+    background_transparency = 0.2,
+    main_color = Color3.fromRGB(128, 128, 128),
+    min_size = Vector2.new(500, 400),
+    can_resize = true,
+})
+
+library:AddFloatingButton({
+    color      = Color3.fromRGB(0, 0, 0),
+    hover      = Color3.fromRGB(0, 0, 0),
+    icon       = "https://www.roblox.com/Thumbs/Asset.ashx?width=420&height=420&assetId=131276898160614",
+    icon_color = Color3.fromRGB(255, 255, 255),
+    size       = 50,
+    corner     = 5,
+    position   = UDim2.new(0, 20, 0, 80),
+    draggable  = true,
+})
+
+local Tab = window:AddTab("Main")
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+-- This is the only thing that makes Auto Lift work
+LocalPlayer:SetAttribute("AutoLiftEnabled", true) -- ON
+LocalPlayer:SetAttribute("AutoLiftEnabled", false) -- OFF
+
+Tab:AddSwitch("Free Auto Lift", function(state)
+    LocalPlayer:SetAttribute("AutoLiftEnabled", state)
+end)
+
+local Players = game:GetService("Players")
+local VirtualUser = game:GetService("VirtualUser")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local AntiAFKConnection = nil
+local AFKTimerThread = nil
+local RainbowThread = nil
+
+-- 1. Create Standalone ScreenGui Overlay
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "Elerium_AFKOverlay"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+-- Protect GUI from detection if supported by executor
+pcall(function()
+    if syn and syn.protect_gui then
+        syn.protect_gui(ScreenGui)
+    elseif gethui then
+        ScreenGui.Parent = gethui()
+    end
+end)
+
+if not ScreenGui.Parent then
+    ScreenGui.Parent = CoreGui
+end
+
+-- 2. Build the Timer Frame Layout (Fixed Position & Fully Transparent)
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 500, 0, 80)
+MainFrame.Position = UDim2.new(0.5, -250, 0.00, 0)
+MainFrame.BackgroundTransparency = 1
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = false 
+MainFrame.Draggable = false 
+MainFrame.Visible = false 
+MainFrame.Parent = ScreenGui
+
+-- Rainbow Text Label (ANTI AFK Text)
+local TextLabel = Instance.new("TextLabel")
+TextLabel.Size = UDim2.new(1, 0, 1, 0)
+TextLabel.BackgroundTransparency = 1
+TextLabel.Text = "ANTI AFK: 00:00:00"
+TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TextLabel.Font = Enum.Font.GothamBold
+TextLabel.TextSize = 25 
+TextLabel.TextXAlignment = Enum.TextXAlignment.Center
+TextLabel.TextYAlignment = Enum.TextYAlignment.Center
+TextLabel.Parent = MainFrame
+
+-- 3. Add to your Elerium Tab
+local AntiAFKSwitch = Tab:AddSwitch("Anti-AFK ☕", function(bool)
+    if bool then
+        -- Make the ScreenGui container visible
+        MainFrame.Visible = true
+        
+        -- Start Anti-AFK connection
+        if not AntiAFKConnection then
+            AntiAFKConnection = player.Idled:Connect(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+            end)
+        end
+        
+        -- Start clock thread
+        if not AFKTimerThread then
+            AFKTimerThread = task.spawn(function()
+                local startTime = os.time()
+                while true do
+                    local elapsed = os.time() - startTime
+                    local hours = math.floor(elapsed / 3600)
+                    local minutes = math.floor((elapsed % 3600) / 60)
+                    local seconds = elapsed % 60
+                    
+                    TextLabel.Text = string.format("ANTI AFK: %02d:%02d:%02d", hours, minutes, seconds)
+                    task.wait(1)
+                end
+            end)
+        end
+
+        -- Start Rainbow Text dynamic loop thread
+        if not RainbowThread then
+            RainbowThread = task.spawn(function()
+                local hue = 0
+                while true do
+                    TextLabel.TextColor3 = Color3.fromHSV(hue, 1, 1)
+                    hue = hue + 0.01
+                    if hue >= 1 then
+                        hue = 0
+                    end
+                    task.wait(0.03)
+                end
+            end)
+        end
+    else
+        -- Hide the ScreenGui container completely
+        MainFrame.Visible = false
+        
+        -- Stop everything safely
+        if AntiAFKConnection then
+            AntiAFKConnection:Disconnect()
+            AntiAFKConnection = nil
+        end
+        
+        if AFKTimerThread then
+            task.cancel(AFKTimerThread)
+            AFKTimerThread = nil
+        end
+
+        if RainbowThread then
+            task.cancel(RainbowThread)
+            RainbowThread = nil
+        end
+    end
+end)
+
+-- Visually toggle Elerium switch checkmark to ON immediately upon loading script
+AntiAFKSwitch:Set(true)
+
+-- 🚀 Anti Lag
+Tab:AddButton("Anti Lag", function()
+    for _, v in pairs(game:GetDescendants()) do
+        if v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
+            v.Enabled = false
+        end
+    end
+
+    local lighting = game:GetService("Lighting")
+    lighting.GlobalShadows = false
+    lighting.FogEnd = 9e9
+    lighting.Brightness = 0
+
+    settings().Rendering.QualityLevel = 1
+
+    for _, v in pairs(game:GetDescendants()) do
+        if v:IsA("Decal") or v:IsA("Texture") then
+            v.Transparency = 1
+        elseif v:IsA("BasePart") and not v:IsA("MeshPart") then
+            v.Material = Enum.Material.SmoothPlastic
+            if v.Parent and (v.Parent:FindFirstChild("Humanoid") or v.Parent.Parent:FindFirstChild("Humanoid")) then
+            else
+                v.Reflectance = 0
+            end
+        end
+    end
+
+    for _, v in pairs(lighting:GetChildren()) do
+        if v:IsA("BlurEffect") or v:IsA("SunRaysEffect") or v:IsA("ColorCorrectionEffect") or v:IsA("BloomEffect") or v:IsA("DepthOfFieldEffect") then
+            v.Enabled = false
+        end
+    end
+end)
+
+local u377 = false
+
+local function u382()
+    pcall(function()
+        local player = game.Players.LocalPlayer
+        local character = player.Character or player.CharacterAdded:Wait()
+        local backpack = player:FindFirstChild('Backpack')
+        
+        local proteinEgg = (character and character:FindFirstChild('Protein Egg')) or (backpack and backpack:FindFirstChild('Protein Egg'))
+        
+        if proteinEgg then
+            local args = {
+                [1] = "proteinEgg",
+                [2] = proteinEgg
+            }
+            player.muscleEvent:FireServer(unpack(args))
+        end
+    end)
+end
+
+task.spawn(function()
+    while true do
+        if u377 then
+            u382()
+            
+            local elapsed = 0
+            while elapsed < 1800 and u377 do
+                task.wait(1)
+                elapsed = elapsed + 1
+            end
+        else
+            task.wait(1)
+        end
+    end
+end)
+
+Tab:AddSwitch("Auto Egg (30 Min)", function(p383)
+    u377 = p383
+end)
+
+local u377 = false
+
+local function u382()
+    pcall(function()
+        local player = game.Players.LocalPlayer
+        local character = player.Character or player.CharacterAdded:Wait()
+        local backpack = player:FindFirstChild('Backpack')
+        
+        local proteinEgg = (character and character:FindFirstChild('Protein Egg')) or (backpack and backpack:FindFirstChild('Protein Egg'))
+        
+        if proteinEgg then
+            local args = {
+                [1] = "proteinEgg",
+                [2] = proteinEgg
+            }
+            player.muscleEvent:FireServer(unpack(args))
+        end
+    end)
+end
+
+task.spawn(function()
+    while true do
+        if u377 then
+            u382() -- Kakain agad pagka-on
+            
+            -- Maghihintay ng 60 mins (3600 seconds) habang naka-check kung naka-on pa
+            local elapsed = 0
+            while elapsed < 3600 and u377 do
+                task.wait(1)
+                elapsed = elapsed + 1
+            end
+        else
+            task.wait(1)
+        end
+    end
+end)
+
+Tab:AddSwitch("Auto Egg (60 Min)", function(p383)
+    u377 = p383
+end)
+
+local Tab = window:AddTab("Fast Rebirths")
+
+local fastRebirth = false
+local repMultiplier = 20 -- Taasan ito (hal. 10, 20, 30, 50) para i-increase ang rep speed
+
+local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
+    fastRebirth = p52
+    if fastRebirth then
+        local _ReplicatedStorage = game:GetService('ReplicatedStorage')
+        local _RunService = game:GetService('RunService')
+        local _LocalPlayer4 = game:GetService('Players').LocalPlayer
+        local _muscleEvent = _LocalPlayer4:WaitForChild('muscleEvent')
+        local _deadliftSeat = workspace:WaitForChild('machinesFolder'):WaitForChild('Deadlift'):WaitForChild('interactSeat')
+
+        -- Hiwalay na ultra-fast rep loop
+        task.spawn(function()
+            while fastRebirth do
+                pcall(function()
+                    for _ = 1, repMultiplier do
+                        _muscleEvent:FireServer("rep", _deadliftSeat)
+                    end
+                end)
+                _RunService.Heartbeat:Wait()
+            end
+        end)
+
+        -- Rebirth at Pet Swap loop
+        task.spawn(function()
+            local function unequipAll()
+                local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
+                if _petsFolder then
+                    for _, folder in ipairs(_petsFolder:GetChildren()) do
+                        if folder:IsA('Folder') then
+                            for _, pet in ipairs(folder:GetChildren()) do
+                                pcall(function()
+                                    _ReplicatedStorage.rEvents.equipPetEvent:FireServer('unequipPet', pet)
+                                end)
+                            end
+                        end
+                    end
+                end
+            end
+            
+            local function equipPets(...)
+                local targetPets = { ... }
+                local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
+                if not _petsFolder then return end
+                
+                for _, targetName in ipairs(targetPets) do
+                    for _, folder in ipairs(_petsFolder:GetChildren()) do
+                        if folder:IsA('Folder') then
+                            for _, pet in ipairs(folder:GetChildren()) do
+                                if string.find(pet.Name:lower(), targetName:lower(), 1, true) then
+                                    _ReplicatedStorage.rEvents.equipPetEvent:FireServer('equipPet', pet)
+                                    task.wait(0.05)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            
+            while fastRebirth do
+                local v81 = 10000 + 5000 * _LocalPlayer4.leaderstats.Rebirths.Value
+                if _LocalPlayer4:FindFirstChild('ultimatesFolder') and _LocalPlayer4.ultimatesFolder:FindFirstChild('Golden Rebirth') then
+                    local _Value = _LocalPlayer4.ultimatesFolder['Golden Rebirth'].Value
+                    v81 = math.floor(v81 * (1 - _Value * 0.1))
+                end
+                
+                -- Bawasan ng 50% ang target strength requirement para sa Tribal Overlord
+                v81 = math.floor(v81 * 0.5)
+                
+                -- Equip grinding pets
+                unequipAll()
+                task.wait(0.1)
+                equipPets('Swift Samurai', 'Common Boss Pet', 'Rare Boss Pet', 'Epic Boss Pet', 'Rainbow Boss Pet', 'Legendary Boss Pet', 'Mythic Boss Pet')
+                
+                -- Maghintay hanggang maabot ang target strength
+                while fastRebirth and _LocalPlayer4.leaderstats.Strength.Value < v81 do
+                    task.wait(0.05)
+                end
+                
+                if not fastRebirth then break end
+                
+                -- Instant swap sa Tribal Overlord
+                unequipAll()
+                task.wait(0.1)
+                equipPets('Tribal Overlord')
+                task.wait(0.15)
+                
+                -- Rebirth Loop
+                local _Value2 = _LocalPlayer4.leaderstats.Rebirths.Value
+                repeat
+                    _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
+                    task.wait(0.05)
+                until _Value2 < _LocalPlayer4.leaderstats.Rebirths.Value or not fastRebirth
+                
+                task.wait()
+            end
+        end)
+    end
+end)
+
+Tab:AddButton("Zero Degrees Bar Lift", function()
+    local player = game:GetService("Players").LocalPlayer
+    local char = player.Character or player.CharacterAdded:Wait()
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        hrp.CFrame = CFrame.new(-5380.54, 46.94, 10324.57)
+    end
+
+    task.spawn(function()
+        task.wait(0.1)
+        local vim = game:GetService("VirtualInputManager")
+        for _ = 1, 10 do
+            pcall(function()
+                if vim then
+                    vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                    task.wait(0.03)
+                    vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                elseif keypress and keyrelease then
+                    keypress(0x45) -- KeyCode para sa 'E'
+                    task.wait(0.03)
+                    keyrelease(0x45)
+                end
+            end)
+            task.wait(0.5)
+        end
+    end)
+end)
+
+local Tab = window:AddTab("Fast Strength")
+
+Tab:AddTextBox('Enter Rep Speed', function(p273)
+			local v274 = tonumber(p273)
+			if v274 and 0 < v274 then
+				getgenv().ThreadCount = v274
+				print('Thread count set to:', v274)
+			else
+				warn('Invalid number of threads entered.')
+			end
+		end)
+		Tab:AddSwitch('Start Gaining Strength', function(p275)
+			getgenv().isGrinding = p275
+			if p275 then
+				for _ = 1, getgenv().ThreadCount do
+					task.spawn(function()
+						while getgenv().isGrinding do
+							local v276, v277 = pcall(function()
+								game:GetService('Players').LocalPlayer.muscleEvent:FireServer('rep')
+							end)
+							if not v276 then
+								warn('Failed to fire rep:', v277)
+							end
+							task.wait(0.01)
+						end
+					end)
+				end
+			end
+		end)
