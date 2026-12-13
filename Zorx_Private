@@ -278,7 +278,21 @@ end)
 local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
-local repMultiplier = 20 -- Taasan ito (hal. 10, 20, 30, 50) para i-increase ang rep speed
+local repMultiplier = 15
+
+local grindingPets = {
+    'Frosted Cookie Fox',
+    'Glacier Wyrm',
+    'Chainfang Wyvern',
+    'Winter Seraph',
+    'Swift Samurai',
+    'Common Boss Pet',
+    'Rare Boss Pet',
+    'Epic Boss Pet',
+    'Rainbow Boss Pet',
+    'Legendary Boss Pet',
+    'Mythic Boss Pet'
+}
 
 local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
     fastRebirth = p52
@@ -317,18 +331,19 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
                     end
                 end
             end
-            
-            local function equipPets(...)
-                local targetPets = { ... }
+
+            local function equipPets(targetPets)
                 local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
                 if not _petsFolder then return end
-                
+
                 for _, targetName in ipairs(targetPets) do
                     for _, folder in ipairs(_petsFolder:GetChildren()) do
                         if folder:IsA('Folder') then
                             for _, pet in ipairs(folder:GetChildren()) do
                                 if string.find(pet.Name:lower(), targetName:lower(), 1, true) then
-                                    _ReplicatedStorage.rEvents.equipPetEvent:FireServer('equipPet', pet)
+                                    pcall(function()
+                                        _ReplicatedStorage.rEvents.equipPetEvent:FireServer('equipPet', pet)
+                                    end)
                                     task.wait(0.05)
                                 end
                             end
@@ -336,42 +351,44 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
                     end
                 end
             end
-            
+
             while fastRebirth do
                 local v81 = 10000 + 5000 * _LocalPlayer4.leaderstats.Rebirths.Value
                 if _LocalPlayer4:FindFirstChild('ultimatesFolder') and _LocalPlayer4.ultimatesFolder:FindFirstChild('Golden Rebirth') then
                     local _Value = _LocalPlayer4.ultimatesFolder['Golden Rebirth'].Value
                     v81 = math.floor(v81 * (1 - _Value * 0.1))
                 end
-                
+
                 -- Bawasan ng 50% ang target strength requirement para sa Tribal Overlord
                 v81 = math.floor(v81 * 0.5)
-                
+
                 -- Equip grinding pets
                 unequipAll()
                 task.wait(0.1)
-                equipPets('Swift Samurai', 'Common Boss Pet', 'Rare Boss Pet', 'Epic Boss Pet', 'Rainbow Boss Pet', 'Legendary Boss Pet', 'Mythic Boss Pet')
-                
+                equipPets(grindingPets)
+
                 -- Maghintay hanggang maabot ang target strength
                 while fastRebirth and _LocalPlayer4.leaderstats.Strength.Value < v81 do
                     task.wait(0.05)
                 end
-                
+
                 if not fastRebirth then break end
-                
+
                 -- Instant swap sa Tribal Overlord
                 unequipAll()
                 task.wait(0.1)
-                equipPets('Tribal Overlord')
+                equipPets({ 'Tribal Overlord' })
                 task.wait(0.15)
-                
+
                 -- Rebirth Loop
                 local _Value2 = _LocalPlayer4.leaderstats.Rebirths.Value
                 repeat
-                    _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
+                    pcall(function()
+                        _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
+                    end)
                     task.wait(0.05)
                 until _Value2 < _LocalPlayer4.leaderstats.Rebirths.Value or not fastRebirth
-                
+
                 task.wait()
             end
         end)
