@@ -278,7 +278,7 @@ end)
 local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
-local repMultiplier = 15
+local repMultiplier = 20
 
 local grindingPets = {
     'Frosted Cookie Fox',
@@ -294,6 +294,37 @@ local grindingPets = {
     'Mythic Boss Pet'
 }
 
+-- ==========================================
+-- STATS TRACKER UI LABELS
+-- ==========================================
+local currentRebLabel = Tab:AddLabel("Current Rebirths: 0")
+local gainedRebLabel = Tab:AddLabel("Gained Rebirths: 0")
+local rebPerHourLabel = Tab:AddLabel("Rebirths / Hour: 0")
+local rebPerDayLabel = Tab:AddLabel("Rebirths / Day: 0")
+local rebPerWeekLabel = Tab:AddLabel("Rebirths / Week: 0")
+local elapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
+
+-- Helper para sa formatting ng malalaking numbers (ex: 1,000,000)
+local function formatNumber(n)
+    local formatted = tostring(math.floor(n))
+    while true do  
+        formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", '%1,%2')
+        if k == 0 then break end
+    end
+    return formatted
+end
+
+-- Helper para sa formatting ng oras (HH:MM:SS)
+local function formatTime(seconds)
+    local hrs = math.floor(seconds / 3600)
+    local mins = math.floor((seconds % 3600) / 60)
+    local secs = math.floor(seconds % 60)
+    return string.format("%02d:%02d:%02d", hrs, mins, secs)
+end
+
+-- ==========================================
+-- MAIN SWITCH & LOOPS
+-- ==========================================
 local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
     fastRebirth = p52
     if fastRebirth then
@@ -302,6 +333,38 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
         local _LocalPlayer4 = game:GetService('Players').LocalPlayer
         local _muscleEvent = _LocalPlayer4:WaitForChild('muscleEvent')
         local _deadliftSeat = workspace:WaitForChild('machinesFolder'):WaitForChild('Deadlift'):WaitForChild('interactSeat')
+        local rebirthStat = _LocalPlayer4:WaitForChild('leaderstats'):WaitForChild('Rebirths')
+
+        -- Tracker Variables
+        local startRebirths = rebirthStat.Value
+        local startTime = tick()
+
+        -- Stats Tracker Updater Loop
+        task.spawn(function()
+            while fastRebirth do
+                local currentRebs = rebirthStat.Value
+                local gainedRebs = currentRebs - startRebirths
+                local elapsed = tick() - startTime
+                
+                -- Compute Rebirths per Hour, Day, at Week
+                local rebPerHour = 0
+                if elapsed > 0 then
+                    rebPerHour = (gainedRebs / elapsed) * 3600
+                end
+                local rebPerDay = rebPerHour * 24
+                local rebPerWeek = rebPerDay * 7
+
+                -- Update UI Labels
+                currentRebLabel.Text = "Current Rebirths: " .. formatNumber(currentRebs)
+                gainedRebLabel.Text = "Gained Rebirths: +" .. formatNumber(gainedRebs)
+                rebPerHourLabel.Text = "Rebirths / Hour: " .. formatNumber(rebPerHour)
+                rebPerDayLabel.Text = "Rebirths / Day: " .. formatNumber(rebPerDay)
+                rebPerWeekLabel.Text = "Rebirths / Week: " .. formatNumber(rebPerWeek)
+                elapsedLabel.Text = "Time Elapsed: " .. formatTime(elapsed)
+
+                task.wait(0.5)
+            end
+        end)
 
         -- Hiwalay na ultra-fast rep loop
         task.spawn(function()
@@ -353,7 +416,7 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
             end
 
             while fastRebirth do
-                local v81 = 10000 + 5000 * _LocalPlayer4.leaderstats.Rebirths.Value
+                local v81 = 10000 + 5000 * rebirthStat.Value
                 if _LocalPlayer4:FindFirstChild('ultimatesFolder') and _LocalPlayer4.ultimatesFolder:FindFirstChild('Golden Rebirth') then
                     local _Value = _LocalPlayer4.ultimatesFolder['Golden Rebirth'].Value
                     v81 = math.floor(v81 * (1 - _Value * 0.1))
@@ -381,13 +444,13 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
                 task.wait(0.15)
 
                 -- Rebirth Loop
-                local _Value2 = _LocalPlayer4.leaderstats.Rebirths.Value
+                local _Value2 = rebirthStat.Value
                 repeat
                     pcall(function()
                         _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
                     end)
                     task.wait(0.05)
-                until _Value2 < _LocalPlayer4.leaderstats.Rebirths.Value or not fastRebirth
+                until _Value2 < rebirthStat.Value or not fastRebirth
 
                 task.wait()
             end
@@ -425,30 +488,105 @@ end)
 
 local Tab = window:AddTab("Fast Strength")
 
+-- Default thread count para hindi mag-error kung hindi pa nakapag-input sa textbox
+getgenv().ThreadCount = getgenv().ThreadCount or 1
+
+-- ==========================================
+-- STRENGTH STATS TRACKER UI LABELS
+-- ==========================================
+local currentStrLabel = Tab:AddLabel("Current Strength: 0")
+local gainedStrLabel = Tab:AddLabel("Gained Strength: 0")
+local strPerHourLabel = Tab:AddLabel("Strength / Hour: 0")
+local strPerDayLabel = Tab:AddLabel("Strength / Day: 0")
+local strPerWeekLabel = Tab:AddLabel("Strength / Week: 0")
+local strElapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
+
+-- Helper para sa malalaking numbers ng Strength (K, M, B, T, Qa, Qi...)
+local suffixes = {"", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"}
+local function formatStrength(n)
+    if n < 1000 then
+        return tostring(math.floor(n))
+    end
+    local index = 1
+    while n >= 1000 and index < #suffixes do
+        n = n / 1000
+        index = index + 1
+    end
+    return string.format("%.2f%s", n, suffixes[index])
+end
+
+-- Helper para sa oras (HH:MM:SS)
+local function formatTime(seconds)
+    local hrs = math.floor(seconds / 3600)
+    local mins = math.floor((seconds % 3600) / 60)
+    local secs = math.floor(seconds % 60)
+    return string.format("%02d:%02d:%02d", hrs, mins, secs)
+end
+
+-- ==========================================
+-- STRENGTH GRIND TEXTBOX & SWITCH
+-- ==========================================
 Tab:AddTextBox('Enter Rep Speed', function(p273)
-			local v274 = tonumber(p273)
-			if v274 and 0 < v274 then
-				getgenv().ThreadCount = v274
-				print('Thread count set to:', v274)
-			else
-				warn('Invalid number of threads entered.')
-			end
-		end)
-		Tab:AddSwitch('Start Gaining Strength', function(p275)
-			getgenv().isGrinding = p275
-			if p275 then
-				for _ = 1, getgenv().ThreadCount do
-					task.spawn(function()
-						while getgenv().isGrinding do
-							local v276, v277 = pcall(function()
-								game:GetService('Players').LocalPlayer.muscleEvent:FireServer('rep')
-							end)
-							if not v276 then
-								warn('Failed to fire rep:', v277)
-							end
-							task.wait(0.01)
-						end
-					end)
-				end
-			end
-		end)
+    local v274 = tonumber(p273)
+    if v274 and 0 < v274 then
+        getgenv().ThreadCount = v274
+        print('Thread count set to:', v274)
+    else
+        warn('Invalid number of threads entered.')
+    end
+end)
+
+Tab:AddSwitch('Start Gaining Strength', function(p275)
+    getgenv().isGrinding = p275
+    if p275 then
+        local localPlayer = game:GetService('Players').LocalPlayer
+        local strengthStat = localPlayer:WaitForChild('leaderstats'):WaitForChild('Strength')
+        local muscleEvent = localPlayer:WaitForChild('muscleEvent')
+
+        -- Tracker Variables
+        local startStrength = strengthStat.Value
+        local startTime = tick()
+
+        -- Strength Stats Tracker Updater Loop
+        task.spawn(function()
+            while getgenv().isGrinding do
+                local currentStr = strengthStat.Value
+                local gainedStr = math.max(0, currentStr - startStrength)
+                local elapsed = tick() - startTime
+
+                -- Compute Strength per Hour, Day, at Week
+                local strPerHour = 0
+                if elapsed > 0 then
+                    strPerHour = (gainedStr / elapsed) * 3600
+                end
+                local strPerDay = strPerHour * 24
+                local strPerWeek = strPerDay * 7
+
+                -- Update UI Labels
+                currentStrLabel.Text = "Current Strength: " .. formatStrength(currentStr)
+                gainedStrLabel.Text = "Gained Strength: +" .. formatStrength(gainedStr)
+                strPerHourLabel.Text = "Strength / Hour: " .. formatStrength(strPerHour)
+                strPerDayLabel.Text = "Strength / Day: " .. formatStrength(strPerDay)
+                strPerWeekLabel.Text = "Strength / Week: " .. formatStrength(strPerWeek)
+                strElapsedLabel.Text = "Time Elapsed: " .. formatTime(elapsed)
+
+                task.wait(0.5)
+            end
+        end)
+
+        -- Rep Grinding Threads
+        for _ = 1, getgenv().ThreadCount do
+            task.spawn(function()
+                while getgenv().isGrinding do
+                    local v276, v277 = pcall(function()
+                        muscleEvent:FireServer('rep')
+                    end)
+                    if not v276 then
+                        warn('Failed to fire rep:', v277)
+                    end
+                    task.wait(0.01)
+                end
+            end)
+        end
+    end
+end)
