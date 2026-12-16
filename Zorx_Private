@@ -278,7 +278,7 @@ end)
 local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
-local repMultiplier = 20
+local repMultiplier = 10
 
 local grindingPets = {
     'Frosted Cookie Fox',
