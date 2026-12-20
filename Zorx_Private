@@ -305,6 +305,7 @@ local rebirthTrackerActive = false
 -- ==========================================
 local currentRebLabel = Tab:AddLabel("Current Rebirths: 0")
 local gainedRebLabel = Tab:AddLabel("Gained Rebirths: 0")
+local rebPerMinLabel = Tab:AddLabel("Rebirths / Minute: 0")
 local rebPerHourLabel = Tab:AddLabel("Rebirths / Hour: 0")
 local rebPerDayLabel = Tab:AddLabel("Rebirths / Day: 0")
 local rebPerWeekLabel = Tab:AddLabel("Rebirths / Week: 0")
@@ -328,9 +329,10 @@ local function formatTime(seconds)
     return string.format("%02d:%02d:%02d", hrs, mins, secs)
 end
 
-local function updateRebirthLabels(currentRebs, gainedRebs, perHour, perDay, perWeek, elapsed)
+local function updateRebirthLabels(currentRebs, gainedRebs, perMin, perHour, perDay, perWeek, elapsed)
     currentRebLabel.Text = "Current Rebirths: " .. formatNumber(currentRebs)
     gainedRebLabel.Text = "Gained Rebirths: +" .. formatNumber(gainedRebs)
+    rebPerMinLabel.Text = "Rebirths / Minute: " .. formatNumber(perMin)
     rebPerHourLabel.Text = "Rebirths / Hour: " .. formatNumber(perHour)
     rebPerDayLabel.Text = "Rebirths / Day: " .. formatNumber(perDay)
     rebPerWeekLabel.Text = "Rebirths / Week: " .. formatNumber(perWeek)
@@ -346,7 +348,7 @@ local function resetRebirthCalculations()
     startRebirths = currentRebs
     startRebirthTime = tick()
 
-    updateRebirthLabels(currentRebs, 0, 0, 0, 0, 0)
+    updateRebirthLabels(currentRebs, 0, 0, 0, 0, 0, 0)
 end
 
 -- ==========================================
@@ -375,16 +377,17 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
                     local currentRebs = rebirthStat.Value
                     local gainedRebs = math.max(0, currentRebs - startRebirths)
                     local elapsed = math.max(0, tick() - startRebirthTime)
-                    
-                    -- Compute Rebirths per Hour, Day, at Week
-                    local rebPerHour = 0
+
+                    -- Compute Rebirths per Minute, Hour, Day, at Week
+                    local rebPerMin = 0
                     if elapsed > 0 then
-                        rebPerHour = (gainedRebs / elapsed) * 3600
+                        rebPerMin = (gainedRebs / elapsed) * 60
                     end
+                    local rebPerHour = rebPerMin * 60
                     local rebPerDay = rebPerHour * 24
                     local rebPerWeek = rebPerDay * 7
 
-                    updateRebirthLabels(currentRebs, gainedRebs, rebPerHour, rebPerDay, rebPerWeek, elapsed)
+                    updateRebirthLabels(currentRebs, gainedRebs, rebPerMin, rebPerHour, rebPerDay, rebPerWeek, elapsed)
 
                     task.wait(0.5)
                 end
@@ -518,7 +521,6 @@ end)
 
 local Tab = window:AddTab("Fast Strength")
 
--- Default thread count para hindi mag-error kung hindi pa nakapag-input sa textbox
 getgenv().ThreadCount = getgenv().ThreadCount or 1
 
 -- Shared tracker state para ma-access ng Reset button at ng updater loop
@@ -531,6 +533,7 @@ local trackerActive = false
 -- ==========================================
 local currentStrLabel = Tab:AddLabel("Current Strength: 0")
 local gainedStrLabel = Tab:AddLabel("Gained Strength: 0")
+local strPerMinLabel = Tab:AddLabel("Strength / Minute: 0")
 local strPerHourLabel = Tab:AddLabel("Strength / Hour: 0")
 local strPerDayLabel = Tab:AddLabel("Strength / Day: 0")
 local strPerWeekLabel = Tab:AddLabel("Strength / Week: 0")
@@ -558,9 +561,10 @@ local function formatTime(seconds)
     return string.format("%02d:%02d:%02d", hrs, mins, secs)
 end
 
-local function updateStrengthLabels(currentStr, gainedStr, perHour, perDay, perWeek, elapsed)
+local function updateStrengthLabels(currentStr, gainedStr, perMin, perHour, perDay, perWeek, elapsed)
     currentStrLabel.Text = "Current Strength: " .. formatStrength(currentStr)
     gainedStrLabel.Text = "Gained Strength: +" .. formatStrength(gainedStr)
+    strPerMinLabel.Text = "Strength / Minute: " .. formatStrength(perMin)
     strPerHourLabel.Text = "Strength / Hour: " .. formatStrength(perHour)
     strPerDayLabel.Text = "Strength / Day: " .. formatStrength(perDay)
     strPerWeekLabel.Text = "Strength / Week: " .. formatStrength(perWeek)
@@ -576,7 +580,7 @@ local function resetStrengthCalculations()
     startStrength = currentStr
     startTime = tick()
 
-    updateStrengthLabels(currentStr, 0, 0, 0, 0, 0)
+    updateStrengthLabels(currentStr, 0, 0, 0, 0, 0, 0)
 end
 
 -- ==========================================
@@ -613,15 +617,16 @@ Tab:AddSwitch('Start Gaining Strength', function(p275)
                     local gainedStr = math.max(0, currentStr - startStrength)
                     local elapsed = math.max(0, tick() - startTime)
 
-                    -- Compute Strength per Hour, Day, at Week
-                    local strPerHour = 0
+                    -- Compute Strength per Minute, Hour, Day, at Week
+                    local strPerMin = 0
                     if elapsed > 0 then
-                        strPerHour = (gainedStr / elapsed) * 3600
+                        strPerMin = (gainedStr / elapsed) * 60
                     end
+                    local strPerHour = strPerMin * 60
                     local strPerDay = strPerHour * 24
                     local strPerWeek = strPerDay * 7
 
-                    updateStrengthLabels(currentStr, gainedStr, strPerHour, strPerDay, strPerWeek, elapsed)
+                    updateStrengthLabels(currentStr, gainedStr, strPerMin, strPerHour, strPerDay, strPerWeek, elapsed)
 
                     task.wait(0.5)
                 end
