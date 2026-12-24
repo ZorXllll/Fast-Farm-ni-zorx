@@ -194,6 +194,20 @@ Tab:AddButton("Anti Lag", function()
     end
 end)
 
+Tab:AddSwitch("Hide Pets", function(state)
+    local showPetsEvent = game:GetService("ReplicatedStorage")
+        :WaitForChild("rEvents")
+        :WaitForChild("showPetsEvent")
+
+    pcall(function()
+        if state then
+            showPetsEvent:FireServer("hidePets")
+        else
+            showPetsEvent:FireServer("showPets")
+        end
+    end)
+end)
+
 local u377 = false
 
 local function u382()
@@ -275,6 +289,53 @@ Tab:AddSwitch("Auto Egg (60 Min)", function(p383)
     u377 = p383
 end)
 
+local autoSpinWheel = false
+
+Tab:AddSwitch("Auto Spin Fortune Wheel", function(state)
+    autoSpinWheel = state
+    if autoSpinWheel then
+        task.spawn(function()
+            local ReplicatedStorage = game:GetService("ReplicatedStorage")
+            local wheelRemote = ReplicatedStorage:WaitForChild("rEvents"):WaitForChild("openFortuneWheelRemote")
+            local wheelCatalog = ReplicatedStorage:WaitForChild("shared")
+                :WaitForChild("catalogs")
+                :WaitForChild("fortuneWheelChances")
+                :WaitForChild("Fortune Wheel")
+
+            while autoSpinWheel do
+                pcall(function()
+                    wheelRemote:InvokeServer("openFortuneWheel", wheelCatalog)
+                end)
+                task.wait(1) -- Delay per spin para hindi mag-lag ang remote
+            end
+        end)
+    end
+end)
+
+local autoClaimGifts = false
+
+Tab:AddSwitch("Auto Claim Gifts (1-8)", function(state)
+    autoClaimGifts = state
+    if autoClaimGifts then
+        task.spawn(function()
+            local remote = game:GetService("ReplicatedStorage")
+                :WaitForChild("rEvents")
+                :WaitForChild("freeGiftClaimRemote")
+
+            while autoClaimGifts do
+                for giftNumber = 1, 8 do
+                    if not autoClaimGifts then break end
+                    pcall(function()
+                        remote:InvokeServer("claimGift", giftNumber)
+                    end)
+                    task.wait(0.2)
+                end
+                task.wait(2)
+            end
+        end)
+    end
+end)
+
 local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
@@ -295,10 +356,12 @@ local grindingPets = {
     'Mythic Boss Pet'
 }
 
--- Shared rebirth tracker state
-local startRebirths = 0
-local startRebirthTime = 0
-local rebirthTrackerActive = false
+-- Shared rebirth tracker state (persists across ON/OFF toggles)
+local startRebirths = nil
+local accumulatedElapsed = 0
+local lastResumeTime = nil
+local trackerInitialized = false
+local trackerLoopRunning = false
 
 -- ==========================================
 -- REBIRTH STATS TRACKER UI LABELS
@@ -311,10 +374,16 @@ local rebPerDayLabel = Tab:AddLabel("Rebirths / Day: 0")
 local rebPerWeekLabel = Tab:AddLabel("Rebirths / Week: 0")
 local elapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
 
+local function getRebirthStat()
+    local localPlayer = game:GetService('Players').LocalPlayer
+    local leaderstats = localPlayer and localPlayer:FindFirstChild('leaderstats')
+    return leaderstats and leaderstats:FindFirstChild('Rebirths')
+end
+
 -- Helper para sa formatting ng malalaking numbers (ex: 1,000,000)
 local function formatNumber(n)
     local formatted = tostring(math.floor(n))
-    while true do  
+    while true do
         formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", '%1,%2')
         if k == 0 then break end
     end
@@ -339,152 +408,188 @@ local function updateRebirthLabels(currentRebs, gainedRebs, perMin, perHour, per
     elapsedLabel.Text = "Time Elapsed: " .. formatTime(elapsed)
 end
 
+local function getTotalElapsed()
+    if fastRebirth and lastResumeTime then
+        return accumulatedElapsed + math.max(0, tick() - lastResumeTime)
+    end
+    return accumulatedElapsed
+end
+
+local function refreshTrackerUI()
+    local rebirthStat = getRebirthStat()
+    local currentRebs = rebirthStat and rebirthStat.Value or 0
+
+    if not trackerInitialized then
+        startRebirths = currentRebs
+        trackerInitialized = true
+    end
+
+    local gainedRebs = math.max(0, currentRebs - (startRebirths or currentRebs))
+    local elapsed = getTotalElapsed()
+
+    local rebPerMin = 0
+    if elapsed > 0 then
+        rebPerMin = (gainedRebs / elapsed) * 60
+    end
+    local rebPerHour = rebPerMin * 60
+    local rebPerDay = rebPerHour * 24
+    local rebPerWeek = rebPerDay * 7
+
+    updateRebirthLabels(currentRebs, gainedRebs, rebPerMin, rebPerHour, rebPerDay, rebPerWeek, elapsed)
+end
+
 local function resetRebirthCalculations()
-    local localPlayer = game:GetService('Players').LocalPlayer
-    local leaderstats = localPlayer:FindFirstChild('leaderstats')
-    local rebirthStat = leaderstats and leaderstats:FindFirstChild('Rebirths')
+    local rebirthStat = getRebirthStat()
     local currentRebs = rebirthStat and rebirthStat.Value or 0
 
     startRebirths = currentRebs
-    startRebirthTime = tick()
+    accumulatedElapsed = 0
+    lastResumeTime = fastRebirth and tick() or nil
+    trackerInitialized = true
 
     updateRebirthLabels(currentRebs, 0, 0, 0, 0, 0, 0)
 end
+
+local function startTrackerLoop()
+    if trackerLoopRunning then return end
+    trackerLoopRunning = true
+
+    task.spawn(function()
+        while true do
+            refreshTrackerUI()
+            task.wait(0.5)
+        end
+    end)
+end
+
+-- Simulan agad ang display sync para hindi mapako ang Current Rebirths kahit naka-OFF
+startTrackerLoop()
 
 -- ==========================================
 -- MAIN SWITCH, RESET BUTTON & LOOPS
 -- ==========================================
 local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
+    local turningOn = p52 and not fastRebirth
+    local turningOff = not p52 and fastRebirth
+
+    if turningOff then
+        -- I-save ang naipong oras bago i-pause; HUWAG i-reset ang startRebirths
+        if lastResumeTime then
+            accumulatedElapsed = accumulatedElapsed + math.max(0, tick() - lastResumeTime)
+            lastResumeTime = nil
+        end
+        fastRebirth = false
+        refreshTrackerUI()
+        return
+    end
+
     fastRebirth = p52
-    if fastRebirth then
-        local _ReplicatedStorage = game:GetService('ReplicatedStorage')
-        local _RunService = game:GetService('RunService')
-        local _LocalPlayer4 = game:GetService('Players').LocalPlayer
-        local _muscleEvent = _LocalPlayer4:WaitForChild('muscleEvent')
-        local _deadliftSeat = workspace:WaitForChild('machinesFolder'):WaitForChild('Deadlift'):WaitForChild('interactSeat')
-        local rebirthStat = _LocalPlayer4:WaitForChild('leaderstats'):WaitForChild('Rebirths')
+    if not fastRebirth then return end
 
-        -- Initialize Tracker Variables
-        startRebirths = rebirthStat.Value
-        startRebirthTime = tick()
+    local _ReplicatedStorage = game:GetService('ReplicatedStorage')
+    local _RunService = game:GetService('RunService')
+    local _LocalPlayer4 = game:GetService('Players').LocalPlayer
+    local _muscleEvent = _LocalPlayer4:WaitForChild('muscleEvent')
+    local _deadliftSeat = workspace:WaitForChild('machinesFolder'):WaitForChild('Deadlift'):WaitForChild('interactSeat')
+    local rebirthStat = _LocalPlayer4:WaitForChild('leaderstats'):WaitForChild('Rebirths')
 
-        if not rebirthTrackerActive then
-            rebirthTrackerActive = true
+    if turningOn then
+        if not trackerInitialized then
+            startRebirths = rebirthStat.Value
+            trackerInitialized = true
+        end
+        lastResumeTime = tick()
+    end
 
-            -- Stats Tracker Updater Loop
-            task.spawn(function()
-                while fastRebirth do
-                    local currentRebs = rebirthStat.Value
-                    local gainedRebs = math.max(0, currentRebs - startRebirths)
-                    local elapsed = math.max(0, tick() - startRebirthTime)
-
-                    -- Compute Rebirths per Minute, Hour, Day, at Week
-                    local rebPerMin = 0
-                    if elapsed > 0 then
-                        rebPerMin = (gainedRebs / elapsed) * 60
-                    end
-                    local rebPerHour = rebPerMin * 60
-                    local rebPerDay = rebPerHour * 24
-                    local rebPerWeek = rebPerDay * 7
-
-                    updateRebirthLabels(currentRebs, gainedRebs, rebPerMin, rebPerHour, rebPerDay, rebPerWeek, elapsed)
-
-                    task.wait(0.5)
+    -- Hiwalay na ultra-fast rep loop
+    task.spawn(function()
+        while fastRebirth do
+            pcall(function()
+                for _ = 1, repMultiplier do
+                    _muscleEvent:FireServer("rep", _deadliftSeat)
                 end
-                rebirthTrackerActive = false
             end)
+            _RunService.Heartbeat:Wait()
+        end
+    end)
+
+    -- Rebirth at Pet Swap loop
+    task.spawn(function()
+        local function unequipAll()
+            local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
+            if _petsFolder then
+                for _, folder in ipairs(_petsFolder:GetChildren()) do
+                    if folder:IsA('Folder') then
+                        for _, pet in ipairs(folder:GetChildren()) do
+                            pcall(function()
+                                _ReplicatedStorage.rEvents.equipPetEvent:FireServer('unequipPet', pet)
+                            end)
+                        end
+                    end
+                end
+            end
         end
 
-        -- Hiwalay na ultra-fast rep loop
-        task.spawn(function()
-            while fastRebirth do
-                pcall(function()
-                    for _ = 1, repMultiplier do
-                        _muscleEvent:FireServer("rep", _deadliftSeat)
-                    end
-                end)
-                _RunService.Heartbeat:Wait()
-            end
-        end)
+        local function equipPets(targetPets)
+            local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
+            if not _petsFolder then return end
 
-        -- Rebirth at Pet Swap loop
-        task.spawn(function()
-            local function unequipAll()
-                local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
-                if _petsFolder then
-                    for _, folder in ipairs(_petsFolder:GetChildren()) do
-                        if folder:IsA('Folder') then
-                            for _, pet in ipairs(folder:GetChildren()) do
+            for _, targetName in ipairs(targetPets) do
+                for _, folder in ipairs(_petsFolder:GetChildren()) do
+                    if folder:IsA('Folder') then
+                        for _, pet in ipairs(folder:GetChildren()) do
+                            if string.find(pet.Name:lower(), targetName:lower(), 1, true) then
                                 pcall(function()
-                                    _ReplicatedStorage.rEvents.equipPetEvent:FireServer('unequipPet', pet)
+                                    _ReplicatedStorage.rEvents.equipPetEvent:FireServer('equipPet', pet)
                                 end)
+                                task.wait(0.05)
                             end
                         end
                     end
                 end
             end
+        end
 
-            local function equipPets(targetPets)
-                local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
-                if not _petsFolder then return end
-
-                for _, targetName in ipairs(targetPets) do
-                    for _, folder in ipairs(_petsFolder:GetChildren()) do
-                        if folder:IsA('Folder') then
-                            for _, pet in ipairs(folder:GetChildren()) do
-                                if string.find(pet.Name:lower(), targetName:lower(), 1, true) then
-                                    pcall(function()
-                                        _ReplicatedStorage.rEvents.equipPetEvent:FireServer('equipPet', pet)
-                                    end)
-                                    task.wait(0.05)
-                                end
-                            end
-                        end
-                    end
-                end
+        while fastRebirth do
+            local v81 = 10000 + 5000 * rebirthStat.Value
+            if _LocalPlayer4:FindFirstChild('ultimatesFolder') and _LocalPlayer4.ultimatesFolder:FindFirstChild('Golden Rebirth') then
+                local _Value = _LocalPlayer4.ultimatesFolder['Golden Rebirth'].Value
+                v81 = math.floor(v81 * (1 - _Value * 0.1))
             end
 
-            while fastRebirth do
-                local v81 = 10000 + 5000 * rebirthStat.Value
-                if _LocalPlayer4:FindFirstChild('ultimatesFolder') and _LocalPlayer4.ultimatesFolder:FindFirstChild('Golden Rebirth') then
-                    local _Value = _LocalPlayer4.ultimatesFolder['Golden Rebirth'].Value
-                    v81 = math.floor(v81 * (1 - _Value * 0.1))
-                end
+            -- Bawasan ng 50% ang target strength requirement para sa Tribal Overlord
+            v81 = math.floor(v81 * 0.5)
 
-                -- Bawasan ng 50% ang target strength requirement para sa Tribal Overlord
-                v81 = math.floor(v81 * 0.5)
+            -- Equip grinding pets
+            unequipAll()
+            task.wait(0.1)
+            equipPets(grindingPets)
 
-                -- Equip grinding pets
-                unequipAll()
-                task.wait(0.1)
-                equipPets(grindingPets)
-
-                -- Maghintay hanggang maabot ang target strength
-                while fastRebirth and _LocalPlayer4.leaderstats.Strength.Value < v81 do
-                    task.wait(0.05)
-                end
-
-                if not fastRebirth then break end
-
-                -- Instant swap sa Tribal Overlord
-                unequipAll()
-                task.wait(0.1)
-                equipPets({ 'Tribal Overlord' })
-                task.wait(0.15)
-
-                -- Rebirth Loop
-                local _Value2 = rebirthStat.Value
-                repeat
-                    pcall(function()
-                        _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
-                    end)
-                    task.wait(0.05)
-                until _Value2 < rebirthStat.Value or not fastRebirth
-
-                task.wait()
+            -- Maghintay hanggang maabot ang target strength
+            while fastRebirth and _LocalPlayer4.leaderstats.Strength.Value < v81 do
+                task.wait(0.05)
             end
-        end)
-    end
+
+            if not fastRebirth then break end
+
+            -- Instant swap sa Tribal Overlord
+            unequipAll()
+            task.wait(0.1)
+            equipPets({ 'Tribal Overlord' })
+            task.wait(0.15)
+
+            -- Rebirth Loop
+            local _Value2 = rebirthStat.Value
+            repeat
+                pcall(function()
+                    _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
+                end)
+                task.wait(0.05)
+            until _Value2 < rebirthStat.Value or not fastRebirth
+
+            task.wait()
+        end
+    end)
 end)
 
 Tab:AddButton('Reset Calculations', function()
@@ -522,11 +627,14 @@ end)
 local Tab = window:AddTab("Fast Strength")
 
 getgenv().ThreadCount = getgenv().ThreadCount or 1
+getgenv().isGrinding = getgenv().isGrinding or false
 
--- Shared tracker state para ma-access ng Reset button at ng updater loop
-local startStrength = 0
-local startTime = 0
-local trackerActive = false
+-- Shared tracker state (persists across ON/OFF toggles)
+local startStrength = nil
+local accumulatedElapsed = 0
+local lastResumeTime = nil
+local strTrackerInitialized = false
+local strTrackerLoopRunning = false
 
 -- ==========================================
 -- STRENGTH STATS TRACKER UI LABELS
@@ -538,6 +646,12 @@ local strPerHourLabel = Tab:AddLabel("Strength / Hour: 0")
 local strPerDayLabel = Tab:AddLabel("Strength / Day: 0")
 local strPerWeekLabel = Tab:AddLabel("Strength / Week: 0")
 local strElapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
+
+local function getStrengthStat()
+    local localPlayer = game:GetService('Players').LocalPlayer
+    local leaderstats = localPlayer and localPlayer:FindFirstChild('leaderstats')
+    return leaderstats and leaderstats:FindFirstChild('Strength')
+end
 
 -- Helper para sa malalaking numbers ng Strength (K, M, B, T, Qa, Qi...)
 local suffixes = {"", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"}
@@ -571,17 +685,61 @@ local function updateStrengthLabels(currentStr, gainedStr, perMin, perHour, perD
     strElapsedLabel.Text = "Time Elapsed: " .. formatTime(elapsed)
 end
 
+local function getTotalElapsed()
+    if getgenv().isGrinding and lastResumeTime then
+        return accumulatedElapsed + math.max(0, tick() - lastResumeTime)
+    end
+    return accumulatedElapsed
+end
+
+local function refreshStrengthTrackerUI()
+    local strengthStat = getStrengthStat()
+    local currentStr = strengthStat and strengthStat.Value or 0
+
+    if not strTrackerInitialized then
+        startStrength = currentStr
+        strTrackerInitialized = true
+    end
+
+    local gainedStr = math.max(0, currentStr - (startStrength or currentStr))
+    local elapsed = getTotalElapsed()
+
+    local strPerMin = 0
+    if elapsed > 0 then
+        strPerMin = (gainedStr / elapsed) * 60
+    end
+    local strPerHour = strPerMin * 60
+    local strPerDay = strPerHour * 24
+    local strPerWeek = strPerDay * 7
+
+    updateStrengthLabels(currentStr, gainedStr, strPerMin, strPerHour, strPerDay, strPerWeek, elapsed)
+end
+
 local function resetStrengthCalculations()
-    local localPlayer = game:GetService('Players').LocalPlayer
-    local leaderstats = localPlayer:FindFirstChild('leaderstats')
-    local strengthStat = leaderstats and leaderstats:FindFirstChild('Strength')
+    local strengthStat = getStrengthStat()
     local currentStr = strengthStat and strengthStat.Value or 0
 
     startStrength = currentStr
-    startTime = tick()
+    accumulatedElapsed = 0
+    lastResumeTime = getgenv().isGrinding and tick() or nil
+    strTrackerInitialized = true
 
     updateStrengthLabels(currentStr, 0, 0, 0, 0, 0, 0)
 end
+
+local function startStrengthTrackerLoop()
+    if strTrackerLoopRunning then return end
+    strTrackerLoopRunning = true
+
+    task.spawn(function()
+        while true do
+            refreshStrengthTrackerUI()
+            task.wait(0.5)
+        end
+    end)
+end
+
+startStrengthTrackerLoop()
 
 -- ==========================================
 -- STRENGTH GRIND TEXTBOX, SWITCH & RESET BUTTON
@@ -589,65 +747,56 @@ end
 Tab:AddTextBox('Enter Rep Speed', function(p273)
     local v274 = tonumber(p273)
     if v274 and 0 < v274 then
-        getgenv().ThreadCount = v274
-        print('Thread count set to:', v274)
+        getgenv().ThreadCount = math.floor(v274)
+        print('Thread count set to:', getgenv().ThreadCount)
     else
         warn('Invalid number of threads entered.')
     end
 end)
 
 Tab:AddSwitch('Start Gaining Strength', function(p275)
+    local wasGrinding = getgenv().isGrinding
+    local turningOn = p275 and not wasGrinding
+    local turningOff = not p275 and wasGrinding
+
+    if turningOff then
+        if lastResumeTime then
+            accumulatedElapsed = accumulatedElapsed + math.max(0, tick() - lastResumeTime)
+            lastResumeTime = nil
+        end
+        getgenv().isGrinding = false
+        refreshStrengthTrackerUI()
+        return
+    end
+
     getgenv().isGrinding = p275
-    if p275 then
-        local localPlayer = game:GetService('Players').LocalPlayer
-        local strengthStat = localPlayer:WaitForChild('leaderstats'):WaitForChild('Strength')
-        local muscleEvent = localPlayer:WaitForChild('muscleEvent')
+    if not getgenv().isGrinding then return end
 
-        -- Initialize Tracker Variables
-        startStrength = strengthStat.Value
-        startTime = tick()
+    local localPlayer = game:GetService('Players').LocalPlayer
+    local strengthStat = localPlayer:WaitForChild('leaderstats'):WaitForChild('Strength')
+    local muscleEvent = localPlayer:WaitForChild('muscleEvent')
 
-        if not trackerActive then
-            trackerActive = true
-
-            -- Strength Stats Tracker Updater Loop
-            task.spawn(function()
-                while getgenv().isGrinding do
-                    local currentStr = strengthStat.Value
-                    local gainedStr = math.max(0, currentStr - startStrength)
-                    local elapsed = math.max(0, tick() - startTime)
-
-                    -- Compute Strength per Minute, Hour, Day, at Week
-                    local strPerMin = 0
-                    if elapsed > 0 then
-                        strPerMin = (gainedStr / elapsed) * 60
-                    end
-                    local strPerHour = strPerMin * 60
-                    local strPerDay = strPerHour * 24
-                    local strPerWeek = strPerDay * 7
-
-                    updateStrengthLabels(currentStr, gainedStr, strPerMin, strPerHour, strPerDay, strPerWeek, elapsed)
-
-                    task.wait(0.5)
-                end
-                trackerActive = false
-            end)
+    if turningOn then
+        if not strTrackerInitialized then
+            startStrength = strengthStat.Value
+            strTrackerInitialized = true
         end
+        lastResumeTime = tick()
+    end
 
-        -- Rep Grinding Threads
-        for _ = 1, getgenv().ThreadCount do
-            task.spawn(function()
-                while getgenv().isGrinding do
-                    local v276, v277 = pcall(function()
-                        muscleEvent:FireServer('rep')
-                    end)
-                    if not v276 then
-                        warn('Failed to fire rep:', v277)
-                    end
-                    task.wait(0.01)
+    -- Rep Grinding Threads
+    for _ = 1, getgenv().ThreadCount do
+        task.spawn(function()
+            while getgenv().isGrinding do
+                local v276, v277 = pcall(function()
+                    muscleEvent:FireServer('rep')
+                end)
+                if not v276 then
+                    warn('Failed to fire rep:', v277)
                 end
-            end)
-        end
+                task.wait(0.01)
+            end
+        end)
     end
 end)
 
