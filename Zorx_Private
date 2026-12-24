@@ -194,7 +194,7 @@ Tab:AddButton("Anti Lag", function()
     end
 end)
 
-Tab:AddSwitch("Hide Pets", function(state)
+local HidePetsSwitch = Tab:AddSwitch("Hide Pets", function(state)
     local showPetsEvent = game:GetService("ReplicatedStorage")
         :WaitForChild("rEvents")
         :WaitForChild("showPetsEvent")
@@ -207,6 +207,8 @@ Tab:AddSwitch("Hide Pets", function(state)
         end
     end)
 end)
+
+HidePetsSwitch:Set(true)
 
 local u377 = false
 
