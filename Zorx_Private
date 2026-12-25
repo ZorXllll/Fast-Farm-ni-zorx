@@ -1418,3 +1418,497 @@ teleport:AddButton("Brawl Regular", function()
         Duration = 0
     })
 end)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+
+local tab = window:AddTab("Killing")
+
+local TOOL_NAME = "Punch"
+local HOVER_HEIGHT = 8
+local LOCK_OFFSET = CFrame.new(0, HOVER_HEIGHT, 0) * CFrame.Angles(math.rad(-90), 0, 0)
+local PUNCH_INTERVAL = 0.1
+local KILL_ALL_ROTATE_INTERVAL = 0.6
+
+local killList = {}
+local whitelist = {}
+local whitelistFriends = false
+
+local tpConnection = nil
+local equipConnections = {}
+local playerConnections = {}
+local spyConnections = {}
+local activeMode = nil -- "killList" | "killAll" | nil
+
+local killAllIndex = 1
+local lastKillAllRotate = 0
+local currentKillAllTargetName = nil
+
+local spyTargetName = nil
+local spyEnabled = false
+local spySwitch
+
+local labelToName = {}
+local knownNames = {}
+
+local function disconnectAll(list)
+    for i = #list, 1, -1 do
+        list[i]:Disconnect()
+        list[i] = nil
+    end
+end
+
+local function tableContains(tbl, value)
+    for _, entry in ipairs(tbl) do
+        if entry == value then
+            return true
+        end
+    end
+    return false
+end
+
+local function removeFromTable(tbl, value)
+    for i = #tbl, 1, -1 do
+        if tbl[i] == value then
+            table.remove(tbl, i)
+        end
+    end
+end
+
+local function formatPlayerLabel(plr)
+    if plr.DisplayName and plr.DisplayName ~= "" and plr.DisplayName ~= plr.Name then
+        return string.format("%s (@%s)", plr.DisplayName, plr.Name)
+    end
+    return string.format("@%s", plr.Name)
+end
+
+local function resolvePlayerName(selection)
+    if not selection then return nil end
+    if labelToName[selection] then
+        return labelToName[selection]
+    end
+    local handle = string.match(selection, "@([%w_]+)")
+    if handle then
+        return handle
+    end
+    return selection
+end
+
+local function restoreOwnCamera()
+    local cam = workspace.CurrentCamera
+    local char = LocalPlayer.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if cam and humanoid then
+        cam.CameraSubject = humanoid
+    end
+end
+
+local function applySpySubject()
+    if not spyEnabled or not spyTargetName or spyTargetName == LocalPlayer.Name then return end
+    local target = Players:FindFirstChild(spyTargetName)
+    local char = target and target.Character
+    local cam = workspace.CurrentCamera
+    if not cam or not char then return end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    cam.CameraSubject = humanoid or char:FindFirstChild("HumanoidRootPart")
+end
+
+local function setSpyEnabled(enabled)
+    spyEnabled = enabled
+    disconnectAll(spyConnections)
+
+    if not enabled then
+        restoreOwnCamera()
+        return
+    end
+
+    applySpySubject()
+
+    local target = spyTargetName and Players:FindFirstChild(spyTargetName)
+    if target and target ~= LocalPlayer then
+        table.insert(spyConnections, target.CharacterAdded:Connect(function(char)
+            char:WaitForChild("Humanoid", 5)
+            if spyEnabled and spyTargetName == target.Name then
+                applySpySubject()
+            end
+        end))
+    end
+
+    table.insert(spyConnections, LocalPlayer.CharacterAdded:Connect(function()
+        if spyEnabled then
+            task.defer(applySpySubject)
+        end
+    end))
+end
+
+local function isWhitelisted(player)
+    if not player or player == LocalPlayer then
+        return true
+    end
+    if tableContains(whitelist, player.Name) then
+        return true
+    end
+    if whitelistFriends then
+        local ok, isFriend = pcall(function()
+            return LocalPlayer:IsFriendsWith(player.UserId)
+        end)
+        if ok and isFriend then
+            return true
+        end
+    end
+    return false
+end
+
+local function getRoot(player)
+    if not player or isWhitelisted(player) then
+        return nil
+    end
+    local char = player.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then
+        return nil
+    end
+    return char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getMyRoot()
+    local char = LocalPlayer.Character
+    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then
+        return nil
+    end
+    return char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getKillAllTarget()
+    local candidates = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if getRoot(plr) then
+            table.insert(candidates, plr)
+        end
+    end
+
+    if #candidates == 0 then
+        currentKillAllTargetName = nil
+        return nil, nil
+    end
+
+    local now = os.clock()
+    local currentPlr = currentKillAllTargetName and Players:FindFirstChild(currentKillAllTargetName)
+    local currentRoot = getRoot(currentPlr)
+
+    if not currentRoot or (now - lastKillAllRotate) >= KILL_ALL_ROTATE_INTERVAL then
+        killAllIndex = (killAllIndex % #candidates) + 1
+        currentPlr = candidates[killAllIndex]
+        currentRoot = getRoot(currentPlr)
+        currentKillAllTargetName = currentPlr and currentPlr.Name or nil
+        lastKillAllRotate = now
+    end
+
+    return currentPlr, currentRoot
+end
+
+local function getNextValidTarget()
+    if activeMode == "killList" then
+        for _, name in ipairs(killList) do
+            if name ~= LocalPlayer.Name then
+                local plr = Players:FindFirstChild(name)
+                local root = getRoot(plr)
+                if root then
+                    return plr, root
+                end
+            end
+        end
+    elseif activeMode == "killAll" then
+        return getKillAllTarget()
+    end
+    return nil, nil
+end
+
+local function hoverOverTarget(targetRoot)
+    local myRoot = getMyRoot()
+    if targetRoot and myRoot then
+        myRoot.AssemblyLinearVelocity = Vector3.zero
+        myRoot.AssemblyAngularVelocity = Vector3.zero
+        myRoot.CFrame = targetRoot.CFrame * LOCK_OFFSET
+    end
+end
+
+local function equipPunch()
+    local char = LocalPlayer.Character
+    if not char or char:FindFirstChild(TOOL_NAME) then return end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    local tool = backpack and backpack:FindFirstChild(TOOL_NAME)
+
+    if humanoid and humanoid.Health > 0 and tool then
+        humanoid:EquipTool(tool)
+    end
+end
+
+local function firePunchRemote()
+    local muscleEvent = LocalPlayer:FindFirstChild("muscleEvent")
+    if not muscleEvent then return end
+
+    pcall(function()
+        muscleEvent:FireServer("punch", "rightHand")
+    end)
+end
+
+local function startPunchLoop(modeToken)
+    task.spawn(function()
+        while activeMode == modeToken do
+            local _, targetRoot = getNextValidTarget()
+            if targetRoot then
+                equipPunch()
+                firePunchRemote()
+            end
+            task.wait(PUNCH_INTERVAL)
+        end
+    end)
+end
+
+local killListSwitch
+local killAllSwitch
+
+local function bindCharacterEquipListeners(char)
+    disconnectAll(equipConnections)
+    if not char then return end
+
+    equipPunch()
+
+    table.insert(equipConnections, char.ChildRemoved:Connect(function(child)
+        if child.Name == TOOL_NAME and activeMode ~= nil then
+            task.defer(equipPunch)
+        end
+    end))
+
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if backpack then
+        table.insert(equipConnections, backpack.ChildAdded:Connect(function(child)
+            if child.Name == TOOL_NAME and activeMode ~= nil then
+                task.defer(equipPunch)
+            end
+        end))
+    end
+end
+
+local function stopCombat()
+    activeMode = nil
+    currentKillAllTargetName = nil
+    if tpConnection then
+        tpConnection:Disconnect()
+        tpConnection = nil
+    end
+    disconnectAll(equipConnections)
+end
+
+local function startCombat(mode)
+    stopCombat()
+    activeMode = mode
+    killAllIndex = 0
+    lastKillAllRotate = 0
+
+    tpConnection = RunService.RenderStepped:Connect(function()
+        local _, targetRoot = getNextValidTarget()
+        if targetRoot then
+            hoverOverTarget(targetRoot)
+        end
+    end)
+
+    bindCharacterEquipListeners(LocalPlayer.Character)
+    startPunchLoop(mode)
+
+    table.insert(equipConnections, LocalPlayer.CharacterAdded:Connect(function(char)
+        char:WaitForChild("HumanoidRootPart", 5)
+        if activeMode == mode then
+            bindCharacterEquipListeners(char)
+        end
+    end))
+end
+
+-- Auto Kill All (Pinakataas)
+killAllSwitch = tab:AddSwitch("Auto Kill All", function(enabled)
+    if enabled then
+        if activeMode == "killList" and killListSwitch then
+            killListSwitch:Set(false)
+        end
+        startCombat("killAll")
+    elseif activeMode == "killAll" then
+        stopCombat()
+    end
+end)
+killAllSwitch:Set(false)
+
+-- Spy Controls
+local spyDropdown = tab:AddDropdown("Spy Player", function(selection)
+    local name = resolvePlayerName(selection)
+    if name == LocalPlayer.Name then
+        spyTargetName = nil
+        return
+    end
+    spyTargetName = name
+    if spyEnabled then
+        setSpyEnabled(true)
+    end
+end)
+
+spySwitch = tab:AddSwitch("Spy Target", function(enabled)
+    setSpyEnabled(enabled)
+end)
+spySwitch:Set(false)
+
+-- Status Labels
+local killStatusLabel = tab:AddLabel("Kill List (0): None")
+
+local function updateKillListLabel()
+    removeFromTable(killList, LocalPlayer.Name)
+    if #killList == 0 then
+        killStatusLabel.Text = "Kill List (0): None"
+    else
+        killStatusLabel.Text = string.format("Kill List (%d): %s", #killList, table.concat(killList, ", "))
+    end
+end
+
+-- Kill List Controls
+local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(selection)
+    local name = resolvePlayerName(selection)
+    if name and name ~= LocalPlayer.Name and not tableContains(killList, name) then
+        table.insert(killList, name)
+        updateKillListLabel()
+    end
+end)
+
+local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", function(selection)
+    local name = resolvePlayerName(selection)
+    if name then
+        removeFromTable(killList, name)
+        updateKillListLabel()
+    end
+end)
+
+tab:AddButton("Clear Kill List", function()
+    table.clear(killList)
+    updateKillListLabel()
+end)
+
+killListSwitch = tab:AddSwitch("Start Kill List", function(enabled)
+    if enabled then
+        if activeMode == "killAll" and killAllSwitch then
+            killAllSwitch:Set(false)
+        end
+        startCombat("killList")
+    elseif activeMode == "killList" then
+        stopCombat()
+    end
+end)
+killListSwitch:Set(false)
+
+-- Whitelist Controls (Label sa taas ng Add Whitelist Player)
+local whitelistStatusLabel = tab:AddLabel("Whitelist (0): None")
+
+local function updateWhitelistLabel()
+    removeFromTable(whitelist, LocalPlayer.Name)
+    if #whitelist == 0 then
+        whitelistStatusLabel.Text = "Whitelist (0): None"
+    else
+        whitelistStatusLabel.Text = string.format("Whitelist (%d): %s", #whitelist, table.concat(whitelist, ", "))
+    end
+end
+
+local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(selection)
+    local name = resolvePlayerName(selection)
+    if name and name ~= LocalPlayer.Name and not tableContains(whitelist, name) then
+        table.insert(whitelist, name)
+        updateWhitelistLabel()
+    end
+end)
+
+local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", function(selection)
+    local name = resolvePlayerName(selection)
+    if name then
+        removeFromTable(whitelist, name)
+        updateWhitelistLabel()
+    end
+end)
+
+tab:AddButton("Clear Whitelist", function()
+    table.clear(whitelist)
+    updateWhitelistLabel()
+end)
+
+local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(enabled)
+    whitelistFriends = enabled
+end)
+friendsSwitch:Set(false)
+
+-- Dropdown Sync
+local allDropdowns = {
+    spyDropdown,
+    addKillDropdown,
+    removeKillDropdown,
+    addWhitelistDropdown,
+    removeWhitelistDropdown,
+}
+
+local function addPlayerToDropdowns(plr)
+    if not plr or plr == LocalPlayer then return end
+    if knownNames[plr.Name] then return end
+    knownNames[plr.Name] = true
+
+    local label = formatPlayerLabel(plr)
+    labelToName[label] = plr.Name
+    for _, dd in ipairs(allDropdowns) do
+        dd:Add(label)
+    end
+end
+
+local function rebuildDropdowns()
+    for _, dd in ipairs(allDropdowns) do
+        if dd.Clear then
+            dd:Clear()
+        end
+    end
+    table.clear(knownNames)
+    table.clear(labelToName)
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        addPlayerToDropdowns(plr)
+    end
+end
+
+rebuildDropdowns()
+
+table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr)
+    addPlayerToDropdowns(plr)
+end))
+
+table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
+    removeFromTable(killList, plr.Name)
+    removeFromTable(whitelist, plr.Name)
+    if currentKillAllTargetName == plr.Name then
+        currentKillAllTargetName = nil
+    end
+    if spyTargetName == plr.Name then
+        spyTargetName = nil
+        setSpyEnabled(false)
+        if spySwitch then
+            spySwitch:Set(false)
+        end
+    end
+    updateKillListLabel()
+    updateWhitelistLabel()
+    rebuildDropdowns()
+end))
+
+LocalPlayer.AncestryChanged:Connect(function(_, parent)
+    if not parent then
+        stopCombat()
+        setSpyEnabled(false)
+        disconnectAll(playerConnections)
+    end
+end)
