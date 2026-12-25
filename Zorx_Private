@@ -1441,8 +1441,9 @@ local equipConnections = {}
 local playerConnections = {}
 local spyConnections = {}
 local activeMode = nil -- "killList" | "killAll" | nil
+local switchingModes = false
 
-local killAllIndex = 1
+local killAllIndex = 0
 local lastKillAllRotate = 0
 local currentKillAllTargetName = nil
 
@@ -1450,12 +1451,14 @@ local spyTargetName = nil
 local spyEnabled = false
 local spySwitch
 
-local labelToName = {}
-local knownNames = {}
+local displayNameToName = {}
 
 local function disconnectAll(list)
     for i = #list, 1, -1 do
-        list[i]:Disconnect()
+        local conn = list[i]
+        if conn and conn.Disconnect then
+            conn:Disconnect()
+        end
         list[i] = nil
     end
 end
@@ -1477,21 +1480,21 @@ local function removeFromTable(tbl, value)
     end
 end
 
-local function formatPlayerLabel(plr)
-    if plr.DisplayName and plr.DisplayName ~= "" and plr.DisplayName ~= plr.Name then
-        return string.format("%s (@%s)", plr.DisplayName, plr.Name)
+local function clearTable(tbl)
+    for i = #tbl, 1, -1 do
+        tbl[i] = nil
     end
-    return string.format("@%s", plr.Name)
 end
 
 local function resolvePlayerName(selection)
     if not selection then return nil end
-    if labelToName[selection] then
-        return labelToName[selection]
+    if displayNameToName[selection] then
+        return displayNameToName[selection]
     end
-    local handle = string.match(selection, "@([%w_]+)")
-    if handle then
-        return handle
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and (plr.DisplayName == selection or plr.Name == selection) then
+            return plr.Name
+        end
     end
     return selection
 end
@@ -1500,8 +1503,11 @@ local function restoreOwnCamera()
     local cam = workspace.CurrentCamera
     local char = LocalPlayer.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-    if cam and humanoid then
-        cam.CameraSubject = humanoid
+    if cam then
+        cam.CameraType = Enum.CameraType.Custom
+        if humanoid then
+            cam.CameraSubject = humanoid
+        end
     end
 end
 
@@ -1513,7 +1519,11 @@ local function applySpySubject()
     if not cam or not char then return end
 
     local humanoid = char:FindFirstChildOfClass("Humanoid")
-    cam.CameraSubject = humanoid or char:FindFirstChild("HumanoidRootPart")
+    local subject = humanoid or char:FindFirstChild("HumanoidRootPart")
+    if subject then
+        cam.CameraType = Enum.CameraType.Custom
+        cam.CameraSubject = subject
+    end
 end
 
 local function setSpyEnabled(enabled)
@@ -1646,7 +1656,9 @@ local function equipPunch()
     local tool = backpack and backpack:FindFirstChild(TOOL_NAME)
 
     if humanoid and humanoid.Health > 0 and tool then
-        humanoid:EquipTool(tool)
+        pcall(function()
+            humanoid:EquipTool(tool)
+        end)
     end
 end
 
@@ -1731,16 +1743,27 @@ local function startCombat(mode)
     end))
 end
 
--- Auto Kill All (Pinakataas)
-killAllSwitch = tab:AddSwitch("Auto Kill All", function(enabled)
+local function setModeSwitch(mode, enabled)
+    if switchingModes then return end
+    switchingModes = true
+
     if enabled then
-        if activeMode == "killList" and killListSwitch then
-            killListSwitch:Set(false)
+        if mode == "killAll" and killListSwitch then
+            pcall(function() killListSwitch:Set(false) end)
+        elseif mode == "killList" and killAllSwitch then
+            pcall(function() killAllSwitch:Set(false) end)
         end
-        startCombat("killAll")
-    elseif activeMode == "killAll" then
+        startCombat(mode)
+    elseif activeMode == mode then
         stopCombat()
     end
+
+    switchingModes = false
+end
+
+-- Auto Kill All
+killAllSwitch = tab:AddSwitch("Auto Kill All", function(enabled)
+    setModeSwitch("killAll", enabled)
 end)
 killAllSwitch:Set(false)
 
@@ -1792,23 +1815,16 @@ local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", funct
 end)
 
 tab:AddButton("Clear Kill List", function()
-    table.clear(killList)
+    clearTable(killList)
     updateKillListLabel()
 end)
 
 killListSwitch = tab:AddSwitch("Start Kill List", function(enabled)
-    if enabled then
-        if activeMode == "killAll" and killAllSwitch then
-            killAllSwitch:Set(false)
-        end
-        startCombat("killList")
-    elseif activeMode == "killList" then
-        stopCombat()
-    end
+    setModeSwitch("killList", enabled)
 end)
 killListSwitch:Set(false)
 
--- Whitelist Controls (Label sa taas ng Add Whitelist Player)
+-- Whitelist Controls
 local whitelistStatusLabel = tab:AddLabel("Whitelist (0): None")
 
 local function updateWhitelistLabel()
@@ -1837,7 +1853,7 @@ local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", funct
 end)
 
 tab:AddButton("Clear Whitelist", function()
-    table.clear(whitelist)
+    clearTable(whitelist)
     updateWhitelistLabel()
 end)
 
@@ -1855,36 +1871,33 @@ local allDropdowns = {
     removeWhitelistDropdown,
 }
 
-local function addPlayerToDropdowns(plr)
-    if not plr or plr == LocalPlayer then return end
-    if knownNames[plr.Name] then return end
-    knownNames[plr.Name] = true
-
-    local label = formatPlayerLabel(plr)
-    labelToName[label] = plr.Name
+local function addPlayerToDropdowns(p)
+    if p == LocalPlayer then return end
+    displayNameToName[p.DisplayName] = p.Name
     for _, dd in ipairs(allDropdowns) do
-        dd:Add(label)
+        pcall(function()
+            dd:Add(p.DisplayName)
+        end)
     end
 end
 
-local function rebuildDropdowns()
-    for _, dd in ipairs(allDropdowns) do
-        if dd.Clear then
-            dd:Clear()
+local function RefreshDropdowns()
+    pcall(function()
+        for _, p in ipairs(game.Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                addPlayerToDropdowns(p)
+            end
         end
-    end
-    table.clear(knownNames)
-    table.clear(labelToName)
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        addPlayerToDropdowns(plr)
-    end
+    end)
 end
 
-rebuildDropdowns()
+RefreshDropdowns()
 
-table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr)
-    addPlayerToDropdowns(plr)
+table.insert(playerConnections, game.Players.PlayerAdded:Connect(function(p)
+    task.wait(1)
+    if p ~= LocalPlayer then
+        addPlayerToDropdowns(p)
+    end
 end))
 
 table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
@@ -1897,12 +1910,11 @@ table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
         spyTargetName = nil
         setSpyEnabled(false)
         if spySwitch then
-            spySwitch:Set(false)
+            pcall(function() spySwitch:Set(false) end)
         end
     end
     updateKillListLabel()
     updateWhitelistLabel()
-    rebuildDropdowns()
 end))
 
 LocalPlayer.AncestryChanged:Connect(function(_, parent)
