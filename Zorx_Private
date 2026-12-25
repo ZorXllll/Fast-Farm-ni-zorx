@@ -9,7 +9,7 @@ local window = library:AddWindow("ZorX-Private Fast Farm | Welcome, " .. localPl
     background = {Color3.fromRGB(35, 8, 14), Color3.fromRGB(12, 2, 5), Color3.fromRGB(95, 12, 28)},
     background_transparency = 0.2,
     main_color = Color3.fromRGB(220, 20, 60),
-    min_size = Vector2.new(400, 400),
+    min_size = Vector2.new(450, 550),
     can_resize = true,
 })
 
@@ -335,17 +335,17 @@ function formatRate(ratePerSecond)
 end
 
 --// UI Elements (OtherTab)
-local redactNameSwitch = Tab:AddSwitch("Redact Name", function(state)
+local redactNameSwitch = OtherTab:AddSwitch("Redact Name", function(state)
     RedactConfig.RedactName = state == true
     applyNameVisibility()
 end)
 
-local redactStatsSwitch = Tab:AddSwitch("Redact Stats", function(state)
+local redactStatsSwitch = OtherTab:AddSwitch("Redact Stats", function(state)
     RedactConfig.RedactStats = state == true
     applyStatsVisibility()
 end)
 
-Tab:AddButton("Reset Redact", function()
+OtherTab:AddButton("Reset Redact Config", function()
     RedactConfig.RedactName = false
     RedactConfig.RedactStats = false
     redactNameSwitch:Set(false)
@@ -486,6 +486,79 @@ Tab:AddSwitch("Auto Claim Gifts (1-8)", function(state)
         end)
     end
 end)
+
+local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+
+local waterParts = {
+	Parts = {},
+	PartSize = 2048,
+	TotalDistance = 50000,
+	StartPosition = Vector3.new(-2, -9.5, -2),
+}
+
+local steps = math.ceil(waterParts.TotalDistance / waterParts.PartSize) - 1
+
+for x = 0, steps do
+	for z = 0, steps do
+		local offsets = {
+			{ x * waterParts.PartSize, z * waterParts.PartSize, "Side_" .. x .. "_" .. z },
+			{ -x * waterParts.PartSize, z * waterParts.PartSize, "LeftRight_" .. x .. "_" .. z },
+			{ -x * waterParts.PartSize, -z * waterParts.PartSize, "UpLeft_" .. x .. "_" .. z },
+			{ x * waterParts.PartSize, -z * waterParts.PartSize, "UpRight_" .. x .. "_" .. z },
+		}
+
+		for _, offset in ipairs(offsets) do
+			local part = Instance.new("Part")
+			part.Size = Vector3.new(waterParts.PartSize, 1, waterParts.PartSize)
+			part.Position = waterParts.StartPosition + Vector3.new(offset[1], 0, offset[2])
+			part.Anchored = true
+			part.Transparency = 1
+			part.CanCollide = false
+			part.Name = "Part_" .. offset[3]
+			part.Parent = Workspace
+			table.insert(waterParts.Parts, part)
+		end
+	end
+end
+
+local walkOnWaterSwitch = Tab:AddSwitch("Walk on Water", function(bool)
+	for _, part in ipairs(waterParts.Parts) do
+		if part and part.Parent then
+			part.CanCollide = bool
+		end
+	end
+end)
+
+local infiniteJumpEnabled = false
+local jumpConnection
+
+local infiniteJumpSwitch = Tab:AddSwitch("Infinite Jump", function(bool)
+	infiniteJumpEnabled = bool
+
+	if bool and not jumpConnection then
+		jumpConnection = UserInputService.JumpRequest:Connect(function()
+			if not infiniteJumpEnabled then
+				return
+			end
+
+			local player = Players.LocalPlayer
+			local character = player and player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+			if humanoid then
+				humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+			end
+		end)
+	elseif not bool and jumpConnection then
+		jumpConnection:Disconnect()
+		jumpConnection = nil
+	end
+end)
+
+walkOnWaterSwitch:Set(false)
+infiniteJumpSwitch:Set(false)
 
 local AutoEquipTools = Tab:AddFolder("Auto Tools")
 
