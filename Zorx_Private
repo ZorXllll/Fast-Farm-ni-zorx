@@ -335,17 +335,17 @@ function formatRate(ratePerSecond)
 end
 
 --// UI Elements (OtherTab)
-local redactNameSwitch = OtherTab:AddSwitch("Redact Name", function(state)
+local redactNameSwitch = Tab:AddSwitch("Redact Name", function(state)
     RedactConfig.RedactName = state == true
     applyNameVisibility()
 end)
 
-local redactStatsSwitch = OtherTab:AddSwitch("Redact Stats", function(state)
+local redactStatsSwitch = Tab:AddSwitch("Redact Stats", function(state)
     RedactConfig.RedactStats = state == true
     applyStatsVisibility()
 end)
 
-OtherTab:AddButton("Reset Redact Config", function()
+Tab:AddButton("Reset Redact Config", function()
     RedactConfig.RedactName = false
     RedactConfig.RedactStats = false
     redactNameSwitch:Set(false)
