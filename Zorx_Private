@@ -210,6 +210,18 @@ end)
 
 HidePetsSwitch:Set(true)
 
+local PopupSwitch = MainTab:AddSwitch("Show Popups", function(state)
+    local args = {
+        [1] = "showPopupsOption"
+    }
+
+    -- Fires the remote whenever the switch is clicked
+    game:GetService("ReplicatedStorage").rEvents.savePlayerSizeEvent:FireServer(unpack(args))
+end)
+
+-- Optional: Set the default visual state of the switch (true or false)
+PopupSwitch:Set(true)
+
 local RedactConfig = {
     RedactName = false,
     RedactStats = false,
