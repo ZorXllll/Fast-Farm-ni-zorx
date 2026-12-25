@@ -477,6 +477,56 @@ AutoEquipTools:AddSwitch("Fast Tools", function(Value)
     end)
 end)
 
+local foldermuscleking = Tab:AddFolder("Auto Farm Muscle King Gym")
+local folderJungle = Tab:AddFolder("Auto Farm Jungle Gym")
+local folderIndustrial = Tab:AddFolder("Auto Farm Industrial Gym")
+local folderzerodeegrees = Tab:AddFolder("Auto Farm Zero Degrees Gym")
+
+local function setupFarm(folder, switchName, cframeData)
+    local toggleState = false
+    folder:AddSwitch(switchName, function(State)
+        toggleState = State
+        if State then
+            task.spawn(function()
+                local vim = game:GetService("VirtualInputManager")
+                local player = game:GetService("Players").LocalPlayer
+                
+                while toggleState do
+                    local char = player.Character
+                    if char and char.PrimaryPart then
+                        char:SetPrimaryPartCFrame(cframeData)
+                        vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                        task.wait()
+                        vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                        player.muscleEvent:FireServer("rep")
+                    end
+                    task.wait(0.1)
+                end
+            end)
+        end
+    end)
+end
+
+setupFarm(foldermuscleking, "Auto Muscle King Bench", CFrame.new(-8591.50488, 50.5901375, -6043.19238, -0.669139445, -2.55843027e-08, 0.743136823, -2.22643166e-08, 1, 1.43800838e-08, -0.743136823, -6.92315316e-09, -0.669139445))
+setupFarm(foldermuscleking, "Auto Muscle King Boulder", CFrame.new(-8943.35547, 17.7376099, -5690.3916, -0.999047935, -5.99515326e-10, 0.0436266288, -1.51912172e-09, 1, -2.10458655e-08, -0.0436266288, -2.10921023e-08, -0.999047935))
+setupFarm(foldermuscleking, "Auto Muscle King Bar Lift", CFrame.new(-8773.96777, 17.7376099, -5667.83838, 0.999390841, 6.62388855e-09, -0.0348987281, -6.66035316e-09, 1, -9.28619293e-10, 0.0348987281, 1.16049148e-09, 0.999390841))
+setupFarm(foldermuscleking, "Auto Muscle King Squat", CFrame.new(-8758.00977, 17.7376137, -6045.76709, -0.999656856, -4.75829198e-09, 0.0261946898, -5.3371183e-09, 1, -2.20271801e-08, -0.0261946898, -2.21594263e-08, -0.999656856))
+
+setupFarm(folderJungle, "Auto Jungle Bench", CFrame.new(-8629.88086, 64.8842468, 1855.03467))
+setupFarm(folderJungle, "Auto Jungle Boulder", CFrame.new(-8616.05859, 7.31659031, 2678.5752, 0.0457093716, 1.70323364e-08, 0.998954773, 1.19739639e-07, 1, -2.25291075e-08, -0.998954773, 1.20644273e-07, 0.0457093716))
+setupFarm(folderJungle, "Auto Jungle Bar Lift", CFrame.new(-8678.05566, 14.5030098, 2089.25977))
+setupFarm(folderJungle, "Auto Jungle Squat", CFrame.new(-8377.31934, 4.66914463, 2856.92114, 0.999961913, 1.56388271e-08, -0.00872652605, -1.58251829e-08, 1, -2.12861728e-08, 0.00872652605, 2.14234621e-08, 0.999961913))
+
+setupFarm(folderIndustrial, "Auto Industrial Bench", CFrame.new(-5014.51611, 115.208725, 4476.58594, -0.999575138, -4.37821654e-08, 0.0291465465, -4.3081716e-08, 1, 2.46598688e-08, -0.0291465465, 2.33937101e-08, -0.999575138))
+setupFarm(folderIndustrial, "Auto Industrial Boulder", CFrame.new(-5458.48438, 60.9902954, 5232.47803, 0.0101241013, -1.71823249e-08, 0.99994874, -4.081814e-08, 1, 1.75964736e-08, -0.99994874, -4.09941947e-08, 0.0101241013))
+setupFarm(folderIndustrial, "Auto Industrial Bar Lift", CFrame.new(-5492.37158, 58.3428535, 4643.16602, 0.0436159857, 4.01579143e-08, 0.999048352, 1.37346747e-08, 1, -4.07957863e-08, -0.999048352, 1.55009534e-08, 0.0436159857))
+setupFarm(folderIndustrial, "Auto Industrial Squat", CFrame.new(-5219.06494, 58.3428574, 5413.42725, 0.999914527, -3.62760821e-09, -0.0130761229, 2.43159137e-09, 1, -9.14816027e-08, 0.0130761229, 9.144199e-08, 0.999914527))
+
+setupFarm(folderzerodeegrees, "Auto Zero Deegrees Bench", CFrame.new(-4893.67, 103.81, 10136.41))
+setupFarm(folderzerodeegrees, "Auto Zero Deegrees Boulder", CFrame.new(-5338.53, 46.94, 10910.00))
+setupFarm(folderzerodeegrees, "Auto Zero Deegrees Bar Lift", CFrame.new(-5369.65, 46.94, 10323.81))
+setupFarm(folderzerodeegrees, "Auto Zero Deegrees Squat", CFrame.new(-5101.27, 46.94, 11101.26))
+
 local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
