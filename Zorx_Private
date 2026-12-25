@@ -1005,7 +1005,7 @@ teleport:AddButton("Spawn", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Spawn",
+        Text = "Teleported To Spawn",
         Duration = 0
     })
 end)
@@ -1018,7 +1018,7 @@ teleport:AddButton("Secret Area", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Secret Area",
+        Text = "Teleported To Secret Area",
         Duration = 0
     })
 end)
@@ -1031,7 +1031,7 @@ teleport:AddButton("Tiny Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Tiny Island",
+        Text = "Teleported To Tiny Island",
         Duration = 0
     })
 end)
@@ -1044,7 +1044,7 @@ teleport:AddButton("Frozen Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Frozen Island",
+        Text = "Teleported To Frozen Island",
         Duration = 0
     })
 end)
@@ -1057,7 +1057,7 @@ teleport:AddButton("Mythical Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Mythical Island",
+        Text = "Teleported To Mythical Island",
         Duration = 0
     })
 end)
@@ -1070,7 +1070,7 @@ teleport:AddButton("Hell Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Hell Island",
+        Text = "Teleported To Hell Island",
         Duration = 0
     })
 end)
@@ -1083,7 +1083,7 @@ teleport:AddButton("Legend Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Legend Island",
+        Text = "Teleported To Legend Island",
         Duration = 0
     })
 end)
@@ -1096,7 +1096,7 @@ teleport:AddButton("Muscle King Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Muscle King",
+        Text = "Teleported To Muscle King",
         Duration = 0
     })
 end)
@@ -1109,7 +1109,7 @@ teleport:AddButton("Jungle Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Jungle Island",
+        Text = "Teleported To Jungle Island",
         Duration = 0
     })
 end)
@@ -1122,7 +1122,7 @@ teleport:AddButton("Industrial Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Industrial Island",
+        Text = "Teleported To Industrial Island",
         Duration = 0
     })
 end)
@@ -1135,7 +1135,7 @@ teleport:AddButton("Zero Deegrees Gym", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Jungle Island",
+        Text = "Teleported To Zero Deegrees Island",
         Duration = 0
     })    
 end)
@@ -1148,7 +1148,7 @@ teleport:AddButton("Brawl Lava", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Brawl Lava",
+        Text = "Teleported To Brawl Lava",
         Duration = 0
     })
 end)
@@ -1161,7 +1161,7 @@ teleport:AddButton("Brawl Desert", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Brawl Desert",
+        Text = "Teleported To Brawl Desert",
         Duration = 0
     })
 end)
@@ -1174,7 +1174,7 @@ teleport:AddButton("Brawl Regular", function()
     
     game:GetService("StarterGui"):SetCore("SendNotification", {
         Title = "Teleported",
-        Text = "Teleported to Brawl Regular",
+        Text = "Teleported To Brawl Regular",
         Duration = 0
     })
 end)
