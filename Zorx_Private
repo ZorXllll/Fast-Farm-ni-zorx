@@ -210,6 +210,155 @@ end)
 
 HidePetsSwitch:Set(true)
 
+local RedactConfig = {
+    RedactName = false,
+    RedactStats = false,
+}
+
+local NameVisibility = {
+    Character = nil,
+    Connections = {},
+    Guis = {},
+    Watches = {},
+}
+
+local function clearNameVisibility()
+    for _, connection in ipairs(NameVisibility.Connections) do
+        connection:Disconnect()
+        if runtime and runtime.Connections then
+            runtime.Connections[connection] = nil
+        end
+    end
+    table.clear(NameVisibility.Connections)
+
+    for gui, connection in pairs(NameVisibility.Watches) do
+        connection:Disconnect()
+        if runtime and runtime.Connections then
+            runtime.Connections[connection] = nil
+        end
+        NameVisibility.Watches[gui] = nil
+    end
+
+    for gui, wasEnabled in pairs(NameVisibility.Guis) do
+        if gui.Parent then
+            gui.Enabled = wasEnabled
+        end
+    end
+    table.clear(NameVisibility.Guis)
+    NameVisibility.Character = nil
+end
+
+if runtime and runtime.AddCleanup then
+    runtime:AddCleanup(clearNameVisibility)
+end
+
+local function applyNameVisibility()
+    local character = LocalPlayer.Character
+    if NameVisibility.Character ~= character then
+        clearNameVisibility()
+        NameVisibility.Character = character
+
+        if character then
+            local function watchNameGui(gui)
+                if not gui:IsA("BillboardGui") or gui.Name ~= "nameGui" or NameVisibility.Guis[gui] ~= nil then
+                    return
+                end
+                NameVisibility.Guis[gui] = gui.Enabled
+                NameVisibility.Watches[gui] = gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+                    if RedactConfig.RedactName and gui.Enabled then
+                        gui.Enabled = false
+                    end
+                end)
+                if RedactConfig.RedactName then
+                    gui.Enabled = false
+                end
+            end
+
+            table.insert(NameVisibility.Connections, character.DescendantAdded:Connect(watchNameGui))
+            table.insert(NameVisibility.Connections, character.DescendantRemoving:Connect(function(gui)
+                if NameVisibility.Guis[gui] ~= nil then
+                    local connection = NameVisibility.Watches[gui]
+                    if connection then
+                        connection:Disconnect()
+                    end
+                    NameVisibility.Watches[gui] = nil
+                    gui.Enabled = NameVisibility.Guis[gui]
+                    NameVisibility.Guis[gui] = nil
+                end
+            end))
+
+            for _, gui in ipairs(character:GetDescendants()) do
+                watchNameGui(gui)
+            end
+        end
+    end
+
+    for gui, wasEnabled in pairs(NameVisibility.Guis) do
+        if gui.Parent then
+            gui.Enabled = not RedactConfig.RedactName and wasEnabled
+        end
+    end
+end
+
+local redactStats = RedactConfig.RedactStats
+
+local function applyStatsVisibility()
+    redactStats = RedactConfig.RedactStats
+    pcall(function()
+        LocalPlayer.PlayerGui.gameGui.hudNewMenu.Top.InfoSlots.Visible = not RedactConfig.RedactStats
+    end)
+    pcall(function()
+        StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, not RedactConfig.RedactStats)
+    end)
+end
+
+--// Format Helpers
+function formatNumber(num)
+    if num >= 1e18 then return string.format("%.2fQi", num / 1e18) end
+    if num >= 1e15 then return string.format("%.2fQa", num / 1e15) end
+    if num >= 1e12 then return string.format("%.2fT", num / 1e12) end
+    if num >= 1e9 then return string.format("%.2fB", num / 1e9) end
+    if num >= 1e6 then return string.format("%.2fM", num / 1e6) end
+    if num >= 1e3 then return string.format("%.2fK", num / 1e3) end
+    return string.format("%.0f", num)
+end
+
+local function formatCurrentStat(value)
+    return redactStats and "####" or formatNumber(value)
+end
+
+function formatRate(ratePerSecond)
+    return formatNumber(ratePerSecond) .. "/s | "
+        .. formatNumber(ratePerSecond * 60) .. "/min | "
+        .. formatNumber(ratePerSecond * 3600) .. "/h | "
+        .. formatNumber(ratePerSecond * 86400) .. "/d"
+end
+
+--// UI Elements (OtherTab)
+local redactNameSwitch = Tab:AddSwitch("Redact Name", function(state)
+    RedactConfig.RedactName = state == true
+    applyNameVisibility()
+end)
+
+local redactStatsSwitch = Tab:AddSwitch("Redact Stats", function(state)
+    RedactConfig.RedactStats = state == true
+    applyStatsVisibility()
+end)
+
+Tab:AddButton("Reset Redact", function()
+    RedactConfig.RedactName = false
+    RedactConfig.RedactStats = false
+    redactNameSwitch:Set(false)
+    redactStatsSwitch:Set(false)
+    applyNameVisibility()
+    applyStatsVisibility()
+end)
+
+--// Respawn Sync
+LocalPlayer.CharacterAdded:Connect(function()
+    task.defer(applyNameVisibility)
+end)
+
 local u377 = false
 
 local function u382()
