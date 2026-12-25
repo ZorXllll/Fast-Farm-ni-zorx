@@ -210,7 +210,7 @@ end)
 
 HidePetsSwitch:Set(true)
 
-local PopupSwitch = MainTab:AddSwitch("Show Popups", function(state)
+local PopupSwitch = Tab:AddSwitch("Show Popups", function(state)
     local args = {
         [1] = "showPopupsOption"
     }
