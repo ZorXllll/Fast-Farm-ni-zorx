@@ -338,6 +338,145 @@ Tab:AddSwitch("Auto Claim Gifts (1-8)", function(state)
     end
 end)
 
+local AutoEquipTools = Tab:AddFolder("Auto Tools")
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local function autoEquipItem(toolName, globalVar, customEventName, customEventArg)
+    AutoEquipTools:AddSwitch("Auto " .. toolName, function(Value)
+        _G[globalVar] = Value
+        
+        task.spawn(function()
+            while _G[globalVar] do
+                task.wait(0.1)
+                if not _G[globalVar] then break end
+                
+                local character = LocalPlayer.Character
+                local backpack = LocalPlayer.Backpack
+                
+                if character and character:FindFirstChildOfClass("Humanoid") then
+                    local humanoid = character:FindFirstChildOfClass("Humanoid")
+                    local equipped = character:FindFirstChild(toolName)
+                    
+                    if not equipped and backpack then
+                        local tool = backpack:FindFirstChild(toolName)
+                        if tool then
+                            humanoid:EquipTool(tool)
+                        end
+                    end
+                end
+            end
+        end)
+        
+        task.spawn(function()
+            while _G[globalVar] do
+                task.wait(0.1)
+                if not _G[globalVar] then break end
+                
+                local muscleEvent = LocalPlayer:FindFirstChild("muscleEvent")
+                if muscleEvent then
+                    if customEventName then
+                        muscleEvent:FireServer(customEventName, customEventArg)
+                    else
+                        muscleEvent:FireServer("rep")
+                    end
+                end
+            end
+        end)
+        
+        if not Value then
+            local character = LocalPlayer.Character
+            local backpack = LocalPlayer.Backpack
+            if character and backpack then
+                local equipped = character:FindFirstChild(toolName)
+                if equipped then
+                    equipped.Parent = backpack
+                end
+            end
+        end
+    end)
+end
+
+autoEquipItem("Weight", "AutoWeight")
+autoEquipItem("Pushups", "AutoPushups")
+autoEquipItem("Handstands", "AutoHandstands")
+autoEquipItem("Situps", "AutoSitups")
+autoEquipItem("Punch", "AutoPunch", "punch", "rightHand")
+
+AutoEquipTools:AddSwitch("Fast Tools", function(Value)
+    _G.FastTools = Value
+    
+    local toolSettings = {
+        {"Punch", "attackTime", Value and 0 or 0.35},
+        {"Ground Slam", "attackTime", Value and 0 or 6},
+        {"Stomp", "attackTime", Value and 0 or 7},
+        {"Handstands", "repTime", Value and 0 or 1},
+        {"Pushups", "repTime", Value and 0 or 1},
+        {"Weight", "repTime", Value and 0 or 1},
+        {"Situps", "repTime", Value and 0 or 1}
+    }
+    
+    if not Value then
+        local character = LocalPlayer.Character
+        local backpack = LocalPlayer.Backpack
+        
+        for _, toolInfo in ipairs(toolSettings) do
+            local toolName = toolInfo[1]
+            local propName = toolInfo[2]
+            local normalVal = toolInfo[3]
+            
+            if backpack then
+                local tool = backpack:FindFirstChild(toolName)
+                if tool and tool:FindFirstChild(propName) then
+                    tool[propName].Value = normalVal
+                end
+            end
+            
+            if character then
+                local equippedTool = character:FindFirstChild(toolName)
+                if equippedTool and equippedTool:FindFirstChild(propName) then
+                    equippedTool[propName].Value = normalVal
+                end
+            end
+        end
+        return
+    end
+    
+    task.spawn(function()
+        while _G.FastTools do
+            task.wait(0.01)
+            if not _G.FastTools then break end
+            
+            local character = LocalPlayer.Character
+            local backpack = LocalPlayer.Backpack
+            
+            for _, toolInfo in ipairs(toolSettings) do
+                local toolName = toolInfo[1]
+                local propName = toolInfo[2]
+                local propVal = toolInfo[3]
+                
+                if backpack then
+                    local tool = backpack:FindFirstChild(toolName)
+                    if tool and tool:FindFirstChild(propName) then
+                        tool[propName].Value = propVal
+                    end
+                end
+                
+                if character then
+                    local equippedTool = character:FindFirstChild(toolName)
+                    if equippedTool then
+                        if equippedTool:FindFirstChild(propName) then
+                            equippedTool[propName].Value = propVal
+                        end
+                        equippedTool:Activate()
+                    end
+                end
+            end
+        end
+    end)
+end)
+
 local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
