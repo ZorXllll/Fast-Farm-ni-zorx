@@ -765,6 +765,7 @@ local Tab = window:AddTab("Fast Rebirths")
 
 local fastRebirth = false
 local repMultiplier = 10
+local runToken = 0
 
 local grindingPets = {
     'Frosted Cookie Fox',
@@ -800,15 +801,28 @@ local rebPerWeekLabel = Tab:AddLabel("Rebirths / Week: 0")
 local rebPerMonthLabel = Tab:AddLabel("Rebirths / Month: 0")
 local elapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
 
-local function getRebirthStat()
-    local localPlayer = game:GetService('Players').LocalPlayer
-    local leaderstats = localPlayer and localPlayer:FindFirstChild('leaderstats')
-    return leaderstats and leaderstats:FindFirstChild('Rebirths')
+local Players = game:GetService('Players')
+local ReplicatedStorage = game:GetService('ReplicatedStorage')
+local RunService = game:GetService('RunService')
+local LocalPlayer = Players.LocalPlayer
+
+local function getLeaderstats()
+    return LocalPlayer and LocalPlayer:FindFirstChild('leaderstats')
 end
 
--- Helper para sa formatting ng malalaking numbers (ex: 1,000,000)
+local function getRebirthStat()
+    local ls = getLeaderstats()
+    return ls and ls:FindFirstChild('Rebirths')
+end
+
+local function getStrengthStat()
+    local ls = getLeaderstats()
+    return ls and ls:FindFirstChild('Strength')
+end
+
 local function formatNumber(n)
-    local formatted = tostring(math.floor(n))
+    local formatted = tostring(math.floor(tonumber(n) or 0))
+    local k
     while true do
         formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", '%1,%2')
         if k == 0 then break end
@@ -816,11 +830,11 @@ local function formatNumber(n)
     return formatted
 end
 
--- Helper para sa formatting ng oras (HH:MM:SS)
 local function formatTime(seconds)
-    local hrs = math.floor(seconds / 3600)
-    local mins = math.floor((seconds % 3600) / 60)
-    local secs = math.floor(seconds % 60)
+    local s = math.max(0, math.floor(tonumber(seconds) or 0))
+    local hrs = math.floor(s / 3600)
+    local mins = math.floor((s % 3600) / 60)
+    local secs = s % 60
     return string.format("%02d:%02d:%02d", hrs, mins, secs)
 end
 
@@ -837,7 +851,7 @@ end
 
 local function getTotalElapsed()
     if fastRebirth and lastResumeTime then
-        return accumulatedElapsed + math.max(0, tick() - lastResumeTime)
+        return accumulatedElapsed + math.max(0, os.clock() - lastResumeTime)
     end
     return accumulatedElapsed
 end
@@ -854,10 +868,7 @@ local function refreshTrackerUI()
     local gainedRebs = math.max(0, currentRebs - (startRebirths or currentRebs))
     local elapsed = getTotalElapsed()
 
-    local rebPerMin = 0
-    if elapsed > 0 then
-        rebPerMin = (gainedRebs / elapsed) * 60
-    end
+    local rebPerMin = elapsed > 0 and ((gainedRebs / elapsed) * 60) or 0
     local rebPerHour = rebPerMin * 60
     local rebPerDay = rebPerHour * 24
     local rebPerWeek = rebPerDay * 7
@@ -872,7 +883,7 @@ local function resetRebirthCalculations()
 
     startRebirths = currentRebs
     accumulatedElapsed = 0
-    lastResumeTime = fastRebirth and tick() or nil
+    lastResumeTime = fastRebirth and os.clock() or nil
     trackerInitialized = true
 
     updateRebirthLabels(currentRebs, 0, 0, 0, 0, 0, 0, 0)
@@ -884,26 +895,107 @@ local function startTrackerLoop()
 
     task.spawn(function()
         while true do
-            refreshTrackerUI()
+            pcall(refreshTrackerUI)
             task.wait(0.5)
         end
     end)
 end
 
--- Simulan agad ang display sync para hindi mapako ang Current Rebirths kahit naka-OFF
 startTrackerLoop()
+
+-- ==========================================
+-- SAFE REMOTE & PET HELPERS
+-- ==========================================
+local function getMuscleEvent()
+    return LocalPlayer:FindFirstChild('muscleEvent')
+end
+
+local function getDeadliftSeat()
+    local machines = workspace:FindFirstChild('machinesFolder')
+    local deadlift = machines and machines:FindFirstChild('Deadlift')
+    return deadlift and deadlift:FindFirstChild('interactSeat')
+end
+
+local function getEquipPetRemote()
+    local rEvents = ReplicatedStorage:FindFirstChild('rEvents')
+    return rEvents and rEvents:FindFirstChild('equipPetEvent')
+end
+
+local function invokeRebirth()
+    local rEvents = ReplicatedStorage:FindFirstChild('rEvents')
+    local remote = rEvents and rEvents:FindFirstChild('rebirthRemote')
+    if not remote then return false end
+
+    if remote:IsA('RemoteFunction') then
+        local ok = pcall(function()
+            remote:InvokeServer('rebirthRequest')
+        end)
+        return ok
+    elseif remote:IsA('RemoteEvent') then
+        local ok = pcall(function()
+            remote:FireServer('rebirthRequest')
+        end)
+        return ok
+    end
+    return false
+end
+
+local function unequipAllPets()
+    local equipRemote = getEquipPetRemote()
+    local petsFolder = LocalPlayer:FindFirstChild('petsFolder')
+    if not equipRemote or not petsFolder then return end
+
+    for _, folder in ipairs(petsFolder:GetChildren()) do
+        if folder:IsA('Folder') then
+            for _, pet in ipairs(folder:GetChildren()) do
+                pcall(function()
+                    equipRemote:FireServer('unequipPet', pet)
+                end)
+            end
+        end
+    end
+end
+
+local function equipPets(targetPets)
+    local equipRemote = getEquipPetRemote()
+    local petsFolder = LocalPlayer:FindFirstChild('petsFolder')
+    if not equipRemote or not petsFolder then return end
+
+    for _, targetName in ipairs(targetPets) do
+        local targetLower = targetName:lower()
+        for _, folder in ipairs(petsFolder:GetChildren()) do
+            if folder:IsA('Folder') then
+                for _, pet in ipairs(folder:GetChildren()) do
+                    if string.find(pet.Name:lower(), targetLower, 1, true) then
+                        pcall(function()
+                            equipRemote:FireServer('equipPet', pet)
+                        end)
+                        task.wait(0.05)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function getRequiredStrength(rebirths)
+    local req = 10000 + (5000 * rebirths)
+    local ultFolder = LocalPlayer:FindFirstChild('ultimatesFolder')
+    local goldenRebirth = ultFolder and ultFolder:FindFirstChild('Golden Rebirth')
+    if goldenRebirth and typeof(goldenRebirth.Value) == 'number' then
+        req = math.floor(req * (1 - math.clamp(goldenRebirth.Value, 0, 8) * 0.1))
+    end
+    return req
+end
 
 -- ==========================================
 -- MAIN SWITCH, RESET BUTTON & LOOPS
 -- ==========================================
-local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
-    local turningOn = p52 and not fastRebirth
-    local turningOff = not p52 and fastRebirth
-
-    if turningOff then
-        -- I-save ang naipong oras bago i-pause; HUWAG i-reset ang startRebirths
-        if lastResumeTime then
-            accumulatedElapsed = accumulatedElapsed + math.max(0, tick() - lastResumeTime)
+local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(state)
+    if not state then
+        runToken += 1
+        if fastRebirth and lastResumeTime then
+            accumulatedElapsed = accumulatedElapsed + math.max(0, os.clock() - lastResumeTime)
             lastResumeTime = nil
         end
         fastRebirth = false
@@ -911,111 +1003,74 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(p52)
         return
     end
 
-    fastRebirth = p52
-    if not fastRebirth then return end
+    if fastRebirth then return end
+    fastRebirth = true
+    runToken += 1
+    local currentToken = runToken
 
-    local _ReplicatedStorage = game:GetService('ReplicatedStorage')
-    local _RunService = game:GetService('RunService')
-    local _LocalPlayer4 = game:GetService('Players').LocalPlayer
-    local _muscleEvent = _LocalPlayer4:WaitForChild('muscleEvent')
-    local _deadliftSeat = workspace:WaitForChild('machinesFolder'):WaitForChild('Deadlift'):WaitForChild('interactSeat')
-    local rebirthStat = _LocalPlayer4:WaitForChild('leaderstats'):WaitForChild('Rebirths')
-
-    if turningOn then
-        if not trackerInitialized then
-            startRebirths = rebirthStat.Value
-            trackerInitialized = true
-        end
-        lastResumeTime = tick()
+    local rebirthStat = getRebirthStat()
+    if not trackerInitialized and rebirthStat then
+        startRebirths = rebirthStat.Value
+        trackerInitialized = true
     end
+    lastResumeTime = os.clock()
 
-    -- Hiwalay na ultra-fast rep loop
+    -- Rep loop
     task.spawn(function()
-        while fastRebirth do
-            pcall(function()
-                for _ = 1, repMultiplier do
-                    _muscleEvent:FireServer("rep", _deadliftSeat)
-                end
-            end)
-            _RunService.Heartbeat:Wait()
+        while fastRebirth and runToken == currentToken do
+            local muscleEvent = getMuscleEvent()
+            local deadliftSeat = getDeadliftSeat()
+            if muscleEvent then
+                pcall(function()
+                    for _ = 1, repMultiplier do
+                        if deadliftSeat then
+                            muscleEvent:FireServer("rep", deadliftSeat)
+                        else
+                            muscleEvent:FireServer("rep")
+                        end
+                    end
+                end)
+            end
+            RunService.Heartbeat:Wait()
         end
     end)
 
-    -- Rebirth at Pet Swap loop
+    -- Rebirth & pet-swap loop
     task.spawn(function()
-        local function unequipAll()
-            local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
-            if _petsFolder then
-                for _, folder in ipairs(_petsFolder:GetChildren()) do
-                    if folder:IsA('Folder') then
-                        for _, pet in ipairs(folder:GetChildren()) do
-                            pcall(function()
-                                _ReplicatedStorage.rEvents.equipPetEvent:FireServer('unequipPet', pet)
-                            end)
-                        end
-                    end
-                end
-            end
-        end
-
-        local function equipPets(targetPets)
-            local _petsFolder = _LocalPlayer4:FindFirstChild('petsFolder')
-            if not _petsFolder then return end
-
-            for _, targetName in ipairs(targetPets) do
-                for _, folder in ipairs(_petsFolder:GetChildren()) do
-                    if folder:IsA('Folder') then
-                        for _, pet in ipairs(folder:GetChildren()) do
-                            if string.find(pet.Name:lower(), targetName:lower(), 1, true) then
-                                pcall(function()
-                                    _ReplicatedStorage.rEvents.equipPetEvent:FireServer('equipPet', pet)
-                                end)
-                                task.wait(0.05)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-
-        while fastRebirth do
-            local v81 = 10000 + 5000 * rebirthStat.Value
-            if _LocalPlayer4:FindFirstChild('ultimatesFolder') and _LocalPlayer4.ultimatesFolder:FindFirstChild('Golden Rebirth') then
-                local _Value = _LocalPlayer4.ultimatesFolder['Golden Rebirth'].Value
-                v81 = math.floor(v81 * (1 - _Value * 0.1))
+        while fastRebirth and runToken == currentToken do
+            local rebStat = getRebirthStat()
+            local strStat = getStrengthStat()
+            if not rebStat or not strStat then
+                task.wait(0.5)
+                continue
             end
 
-            -- Bawasan ng 50% ang target strength requirement para sa Tribal Overlord
-            v81 = math.floor(v81 * 0.5)
+            local targetStrength = getRequiredStrength(rebStat.Value)
 
-            -- Equip grinding pets
-            unequipAll()
+            unequipAllPets()
             task.wait(0.1)
             equipPets(grindingPets)
 
-            -- Maghintay hanggang maabot ang target strength
-            while fastRebirth and _LocalPlayer4.leaderstats.Strength.Value < v81 do
-                task.wait(0.05)
+            while fastRebirth and runToken == currentToken and strStat.Value < targetStrength do
+                task.wait(0.1)
             end
 
-            if not fastRebirth then break end
+            if not fastRebirth or runToken ~= currentToken then break end
 
-            -- Instant swap sa Tribal Overlord
-            unequipAll()
+            unequipAllPets()
             task.wait(0.1)
             equipPets({ 'Tribal Overlord' })
             task.wait(0.15)
 
-            -- Rebirth Loop
-            local _Value2 = rebirthStat.Value
+            local startVal = rebStat.Value
+            local attempts = 0
             repeat
-                pcall(function()
-                    _ReplicatedStorage.rEvents.rebirthRemote:InvokeServer('rebirthRequest')
-                end)
-                task.wait(0.05)
-            until _Value2 < rebirthStat.Value or not fastRebirth
+                invokeRebirth()
+                attempts += 1
+                task.wait(0.15)
+            until rebStat.Value > startVal or attempts >= 40 or not fastRebirth or runToken ~= currentToken
 
-            task.wait()
+            task.wait(0.1)
         end
     end)
 end)
@@ -1025,28 +1080,43 @@ Tab:AddButton('Reset Calculations', function()
 end)
 
 Tab:AddButton("Zero Degrees Bar Lift", function()
-    local player = game:GetService("Players").LocalPlayer
-    local char = player.Character or player.CharacterAdded:Wait()
+    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if hrp then
         hrp.CFrame = CFrame.new(-5380.54, 46.94, 10324.57)
     end
 
     task.spawn(function()
-        task.wait(0.1)
+        task.wait(0.15)
         local vim = game:GetService("VirtualInputManager")
         for _ = 1, 10 do
-            pcall(function()
-                if vim then
-                    vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-                    task.wait(0.03)
-                    vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-                elseif keypress and keyrelease then
-                    keypress(0x45) -- KeyCode para sa 'E'
-                    task.wait(0.03)
-                    keyrelease(0x45)
+            local triggered = false
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("ProximityPrompt") and obj.Enabled then
+                    local parent = obj.Parent
+                    local pos = parent and (parent:IsA("BasePart") and parent.Position or (parent:IsA("Model") and parent:GetPivot().Position))
+                    if pos and hrp and (hrp.Position - pos).Magnitude <= (obj.MaxActivationDistance + 8) then
+                        pcall(function()
+                            fireproximityprompt(obj)
+                            triggered = true
+                        end)
+                    end
                 end
-            end)
+            end
+
+            if not triggered then
+                pcall(function()
+                    if vim then
+                        vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                        task.wait(0.03)
+                        vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                    elseif keypress and keyrelease then
+                        keypress(0x45)
+                        task.wait(0.03)
+                        keyrelease(0x45)
+                    end
+                end)
+            end
             task.wait(0.5)
         end
     end)
