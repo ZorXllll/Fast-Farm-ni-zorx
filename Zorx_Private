@@ -1427,7 +1427,7 @@ local LocalPlayer = Players.LocalPlayer
 local tab = window:AddTab("Killing")
 
 local TOOL_NAME = "Punch"
-local HOVER_HEIGHT = 3
+local HOVER_HEIGHT = 2
 local LOCK_OFFSET = CFrame.new(0, HOVER_HEIGHT, 0) * CFrame.Angles(math.rad(-100), 0, 0)
 local PUNCH_INTERVAL = 0.1
 local KILL_ALL_ROTATE_INTERVAL = 0.6
@@ -1442,6 +1442,8 @@ local playerConnections = {}
 local spyConnections = {}
 local activeMode = nil -- "killList" | "killAll" | nil
 local switchingModes = false
+local savedCFrame = nil
+local isAttacking = false
 
 local killAllIndex = 0
 local lastKillAllRotate = 0
@@ -1593,6 +1595,22 @@ local function getMyRoot()
     return char:FindFirstChild("HumanoidRootPart")
 end
 
+local function saveOriginPosition()
+    local myRoot = getMyRoot()
+    if myRoot then
+        savedCFrame = myRoot.CFrame
+    end
+end
+
+local function returnToOriginPosition()
+    local myRoot = getMyRoot()
+    if myRoot and savedCFrame then
+        myRoot.AssemblyLinearVelocity = Vector3.zero
+        myRoot.AssemblyAngularVelocity = Vector3.zero
+        myRoot.CFrame = savedCFrame
+    end
+end
+
 local function getKillAllTarget()
     local candidates = {}
     for _, plr in ipairs(Players:GetPlayers()) do
@@ -1709,7 +1727,7 @@ local function bindCharacterEquipListeners(char)
     end
 end
 
-local function stopCombat()
+local function stopCombat(shouldReturn)
     activeMode = nil
     currentKillAllTargetName = nil
     if tpConnection then
@@ -1717,18 +1735,44 @@ local function stopCombat()
         tpConnection = nil
     end
     disconnectAll(equipConnections)
+
+    if shouldReturn and isAttacking then
+        returnToOriginPosition()
+    end
+    isAttacking = false
+    savedCFrame = nil
 end
 
 local function startCombat(mode)
-    stopCombat()
+    local wasAttacking = isAttacking
+    local prevSaved = savedCFrame
+    stopCombat(false)
+
     activeMode = mode
     killAllIndex = 0
     lastKillAllRotate = 0
 
+    if wasAttacking and prevSaved then
+        isAttacking = true
+        savedCFrame = prevSaved
+    end
+
     tpConnection = RunService.RenderStepped:Connect(function()
         local _, targetRoot = getNextValidTarget()
         if targetRoot then
+            -- Bago pa lang mag-TP sa target: i-save kung nasaan ka naglalakad ngayon
+            if not isAttacking then
+                saveOriginPosition()
+                isAttacking = true
+            end
             hoverOverTarget(targetRoot)
+        else
+            -- Pagkatapos mapatay ang target, ibalik sa huling nilakaran mo
+            if isAttacking then
+                returnToOriginPosition()
+                isAttacking = false
+                savedCFrame = nil
+            end
         end
     end)
 
@@ -1755,7 +1799,7 @@ local function setModeSwitch(mode, enabled)
         end
         startCombat(mode)
     elseif activeMode == mode then
-        stopCombat()
+        stopCombat(true)
     end
 
     switchingModes = false
@@ -1919,7 +1963,7 @@ end))
 
 LocalPlayer.AncestryChanged:Connect(function(_, parent)
     if not parent then
-        stopCombat()
+        stopCombat(false)
         setSpyEnabled(false)
         disconnectAll(playerConnections)
     end
