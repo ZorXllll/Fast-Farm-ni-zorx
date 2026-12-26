@@ -1523,7 +1523,7 @@ local LocalPlayer = Players.LocalPlayer
 local tab = window:AddTab("Killing")
 
 local TOOL_NAME = "Punch"
-local HOVER_HEIGHT = 3
+local HOVER_HEIGHT = 2
 local LOCK_OFFSET = CFrame.new(0, HOVER_HEIGHT, 0) * CFrame.Angles(math.rad(-100), 0, 0)
 local PUNCH_INTERVAL = 0.1
 local KILL_ALL_ROTATE_INTERVAL = 0.6
