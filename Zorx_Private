@@ -1067,7 +1067,7 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(state)
             local rebStat = getRebirthStat()
             local strStat = getStrengthStat()
             if not rebStat or not strStat then
-                task.wait(0.5)
+                task.wait(0.1)
                 continue
             end
 
