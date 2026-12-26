@@ -1427,7 +1427,7 @@ local LocalPlayer = Players.LocalPlayer
 local tab = window:AddTab("Killing")
 
 local TOOL_NAME = "Punch"
-local HOVER_HEIGHT = 2
+local HOVER_HEIGHT = 3
 local LOCK_OFFSET = CFrame.new(0, HOVER_HEIGHT, 0) * CFrame.Angles(math.rad(-100), 0, 0)
 local PUNCH_INTERVAL = 0.1
 local KILL_ALL_ROTATE_INTERVAL = 0.6
@@ -1444,6 +1444,7 @@ local activeMode = nil -- "killList" | "killAll" | nil
 local switchingModes = false
 local savedCFrame = nil
 local isAttacking = false
+local cameraAnchor = nil
 
 local killAllIndex = 0
 local lastKillAllRotate = 0
@@ -1513,6 +1514,42 @@ local function restoreOwnCamera()
     end
 end
 
+local function clearCameraAnchor()
+    if cameraAnchor then
+        cameraAnchor:Destroy()
+        cameraAnchor = nil
+    end
+    if not spyEnabled then
+        restoreOwnCamera()
+    end
+end
+
+local function lockCameraToSavedPosition()
+    if spyEnabled or not savedCFrame then return end
+
+    if not cameraAnchor or not cameraAnchor.Parent then
+        local part = Instance.new("Part")
+        part.Name = "OriginCamAnchor"
+        part.Size = Vector3.new(1, 1, 1)
+        part.Transparency = 1
+        part.Anchored = true
+        part.CanCollide = false
+        part.CanQuery = false
+        part.CanTouch = false
+        part.Parent = workspace
+        cameraAnchor = part
+    end
+
+    -- Offset nang kaunti pataas para katulad ng normal character head/camera height
+    cameraAnchor.CFrame = savedCFrame * CFrame.new(0, 1.5, 0)
+
+    local cam = workspace.CurrentCamera
+    if cam then
+        cam.CameraType = Enum.CameraType.Custom
+        cam.CameraSubject = cameraAnchor
+    end
+end
+
 local function applySpySubject()
     if not spyEnabled or not spyTargetName or spyTargetName == LocalPlayer.Name then return end
     local target = Players:FindFirstChild(spyTargetName)
@@ -1533,7 +1570,11 @@ local function setSpyEnabled(enabled)
     disconnectAll(spyConnections)
 
     if not enabled then
-        restoreOwnCamera()
+        if isAttacking and savedCFrame then
+            lockCameraToSavedPosition()
+        else
+            restoreOwnCamera()
+        end
         return
     end
 
@@ -1741,6 +1782,7 @@ local function stopCombat(shouldReturn)
     end
     isAttacking = false
     savedCFrame = nil
+    clearCameraAnchor()
 end
 
 local function startCombat(mode)
@@ -1755,23 +1797,24 @@ local function startCombat(mode)
     if wasAttacking and prevSaved then
         isAttacking = true
         savedCFrame = prevSaved
+        lockCameraToSavedPosition()
     end
 
     tpConnection = RunService.RenderStepped:Connect(function()
         local _, targetRoot = getNextValidTarget()
         if targetRoot then
-            -- Bago pa lang mag-TP sa target: i-save kung nasaan ka naglalakad ngayon
             if not isAttacking then
                 saveOriginPosition()
                 isAttacking = true
+                lockCameraToSavedPosition()
             end
             hoverOverTarget(targetRoot)
         else
-            -- Pagkatapos mapatay ang target, ibalik sa huling nilakaran mo
             if isAttacking then
                 returnToOriginPosition()
                 isAttacking = false
                 savedCFrame = nil
+                clearCameraAnchor()
             end
         end
     end)
@@ -1783,6 +1826,9 @@ local function startCombat(mode)
         char:WaitForChild("HumanoidRootPart", 5)
         if activeMode == mode then
             bindCharacterEquipListeners(char)
+            if isAttacking then
+                task.defer(lockCameraToSavedPosition)
+            end
         end
     end))
 end
