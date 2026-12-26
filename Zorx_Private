@@ -26,6 +26,32 @@ library:AddFloatingButton({
 
 local Tab = window:AddTab("Main")
 
+local Remote = game:GetService("ReplicatedStorage"):WaitForChild("rEvents"):WaitForChild("changeSpeedSizeRemote")
+
+local function setSize(value)
+	local num = tonumber(value)
+	if not num then
+		return
+	end
+
+	local args = {
+		[1] = "changeSize",
+		[2] = num,
+	}
+
+	Remote:InvokeServer(unpack(args))
+end
+
+Tab:AddTextBox("Set Size", function(text)
+	setSize(text)
+end, {
+	["clear"] = false,
+})
+
+Tab:AddButton("Set Size (2)", function()
+	setSize(2)
+end)
+
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 
