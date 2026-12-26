@@ -220,7 +220,7 @@ local PopupSwitch = Tab:AddSwitch("Show Popups", function(state)
 end)
 
 -- Optional: Set the default visual state of the switch (true or false)
-PopupSwitch:Set(false)
+PopupSwitch:Set(true)
 
 local RedactConfig = {
     RedactName = false,
