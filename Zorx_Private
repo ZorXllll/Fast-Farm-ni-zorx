@@ -1519,39 +1519,67 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
-
 local tab = window:AddTab("Killing")
 
 local TOOL_NAME = "Punch"
-local HOVER_HEIGHT = 2
-local LOCK_OFFSET = CFrame.new(0, HOVER_HEIGHT, 0) * CFrame.Angles(math.rad(-100), 0, 0)
-local PUNCH_INTERVAL = 0.1
-local KILL_ALL_ROTATE_INTERVAL = 0.6
 
-local killList = {}
-local whitelist = {}
-local whitelistFriends = false
-local skipProtected = true
+local PUNCH = {
+    Reach = 18,
+    Resend = 0.05,
+    Damage = 1 / 15,
+    DemonDamage = 0.1,
+    Regeneration = 0.01,
+    HitTimeout = 1.5,
+}
 
-local tpConnection = nil
+local HUNT = {
+    SafeDistance = 10,
+    KillHeight = 1000,
+    BrawlHeight = 12,
+    DrawNearSeconds = 0.2,
+    LingerSeconds = 6,
+    SkipSeconds = 10,
+    SkipLimit = 300,
+    FriendRetrySeconds = 5,
+}
+
+local PEACEFUL_MAPS = {
+    ["Christmas Map"] = true,
+    ["Trade Plaza"] = true,
+}
+
+local Combat = {
+    Whitelist = {},
+    KillList = {},
+    Skipped = setmetatable({}, { __mode = "k" }),
+    Friends = setmetatable({}, { __mode = "k" }),
+    MaxHits = 10,
+    Radius = 50,
+    ProtectFriends = false,
+    SkipProtected = true,
+    ShowRing = true,
+    Damage = 0,
+    KilledAt = -math.huge,
+    Target = nil,
+    PlaceCFrame = nil,
+    HoverPosition = nil,
+    HeldTool = nil,
+    CameraAnchor = nil,
+    Ring = nil,
+    RingConn = nil,
+    ActiveMode = nil,
+}
+
 local equipConnections = {}
 local playerConnections = {}
 local spyConnections = {}
-local activeMode = nil -- "killList" | "killAll" | nil
+local combatRunning = false
 local switchingModes = false
-local savedCFrame = nil
-local isAttacking = false
-local cameraAnchor = nil
-
-local killAllIndex = 0
-local lastKillAllRotate = 0
-local currentKillAllTargetName = nil
 
 local spyTargetName = nil
 local spyEnabled = false
-local spySwitch
-
-local displayNameToName = {}
+local spySwitch, killAllSwitch, killListSwitch, auraSwitch
+local labelToUsername = {}
 
 local function disconnectAll(list)
     for i = #list, 1, -1 do
@@ -1563,46 +1591,44 @@ local function disconnectAll(list)
     end
 end
 
-local function tableContains(tbl, value)
-    for _, entry in ipairs(tbl) do
-        if entry == value then
-            return true
-        end
-    end
-    return false
-end
-
-local function removeFromTable(tbl, value)
-    for i = #tbl, 1, -1 do
-        if tbl[i] == value then
-            table.remove(tbl, i)
-        end
-    end
-end
-
-local function clearTable(tbl)
-    for i = #tbl, 1, -1 do
-        tbl[i] = nil
-    end
+local function playerLabel(plr)
+    return string.format("%s (@%s)", plr.DisplayName, plr.Name)
 end
 
 local function resolvePlayerName(selection)
     if not selection then return nil end
-    if displayNameToName[selection] then
-        return displayNameToName[selection]
+    if labelToUsername[selection] then
+        return labelToUsername[selection]
+    end
+    local atUser = tostring(selection):match("@([%w_]+)")
+    if atUser then
+        return atUser
     end
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and (plr.DisplayName == selection or plr.Name == selection) then
+        if plr ~= LocalPlayer and (plr.Name == selection or plr.DisplayName == selection) then
             return plr.Name
         end
     end
-    return selection
+    return tostring(selection)
+end
+
+local function getCharacterParts(plr)
+    local char = plr and plr.Character
+    if not char then return nil, nil, nil end
+    return char, char:FindFirstChildOfClass("Humanoid"), char:FindFirstChild("HumanoidRootPart")
+end
+
+local function getMyCharacterParts()
+    local char, humanoid, root = getCharacterParts(LocalPlayer)
+    if not char or not humanoid or not root or humanoid.Health <= 0 then
+        return nil, nil, nil
+    end
+    return char, humanoid, root
 end
 
 local function restoreOwnCamera()
     local cam = workspace.CurrentCamera
-    local char = LocalPlayer.Character
-    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+    local _, humanoid = getMyCharacterParts()
     if cam then
         cam.CameraType = Enum.CameraType.Custom
         if humanoid then
@@ -1612,19 +1638,16 @@ local function restoreOwnCamera()
 end
 
 local function clearCameraAnchor()
-    if cameraAnchor then
-        cameraAnchor:Destroy()
-        cameraAnchor = nil
-    end
-    if not spyEnabled then
-        restoreOwnCamera()
+    if Combat.CameraAnchor then
+        Combat.CameraAnchor:Destroy()
+        Combat.CameraAnchor = nil
     end
 end
 
 local function lockCameraToSavedPosition()
-    if spyEnabled or not savedCFrame then return end
+    if spyEnabled or not Combat.PlaceCFrame then return end
 
-    if not cameraAnchor or not cameraAnchor.Parent then
+    if not Combat.CameraAnchor or not Combat.CameraAnchor.Parent then
         local part = Instance.new("Part")
         part.Name = "OriginCamAnchor"
         part.Size = Vector3.new(1, 1, 1)
@@ -1634,30 +1657,38 @@ local function lockCameraToSavedPosition()
         part.CanQuery = false
         part.CanTouch = false
         part.Parent = workspace
-        cameraAnchor = part
+        Combat.CameraAnchor = part
     end
 
-    cameraAnchor.CFrame = savedCFrame * CFrame.new(0, 1.5, 0)
+    Combat.CameraAnchor.CFrame = Combat.PlaceCFrame * CFrame.new(0, 1.5, 0)
 
     local cam = workspace.CurrentCamera
     if cam then
         cam.CameraType = Enum.CameraType.Custom
-        cam.CameraSubject = cameraAnchor
+        cam.CameraSubject = Combat.CameraAnchor
     end
 end
 
 local function applySpySubject()
     if not spyEnabled or not spyTargetName or spyTargetName == LocalPlayer.Name then return end
     local target = Players:FindFirstChild(spyTargetName)
-    local char = target and target.Character
+    local _, humanoid, root = getCharacterParts(target)
+    local subject = humanoid or root
     local cam = workspace.CurrentCamera
-    if not cam or not char then return end
-
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    local subject = humanoid or char:FindFirstChild("HumanoidRootPart")
-    if subject then
+    if cam and subject then
         cam.CameraType = Enum.CameraType.Custom
         cam.CameraSubject = subject
+    end
+end
+
+local function syncCamera()
+    if spyEnabled then
+        applySpySubject()
+    elseif Combat.ActiveMode and Combat.PlaceCFrame then
+        lockCameraToSavedPosition()
+    else
+        clearCameraAnchor()
+        restoreOwnCamera()
     end
 end
 
@@ -1666,11 +1697,7 @@ local function setSpyEnabled(enabled)
     disconnectAll(spyConnections)
 
     if not enabled then
-        if isAttacking and savedCFrame then
-            lockCameraToSavedPosition()
-        else
-            restoreOwnCamera()
-        end
+        syncCamera()
         return
     end
 
@@ -1693,462 +1720,491 @@ local function setSpyEnabled(enabled)
     end))
 end
 
-local function isWhitelisted(player)
-    if not player or player == LocalPlayer then
-        return true
+-- Aura Ring Visual (SilenceRing style)
+function Combat:Center()
+    if self.PlaceCFrame then
+        return self.PlaceCFrame.Position
     end
-    if tableContains(whitelist, player.Name) then
-        return true
+    local _, _, myRoot = getMyCharacterParts()
+    return myRoot and myRoot.Position or Vector3.zero
+end
+
+function Combat:UpdateRing()
+    if not self.Ring then return end
+    local _, humanoid, myRoot = getMyCharacterParts()
+    local isShown = humanoid ~= nil and myRoot ~= nil
+    self.Ring.Visible = isShown
+    if not isShown then return end
+
+    local height = humanoid.HipHeight + myRoot.Size.Y / 2 - 0.2
+    self.Ring.CFrame = CFrame.new(self:Center() - Vector3.yAxis * height) * CFrame.Angles(math.pi / 2, 0, 0)
+    self.Ring.Radius = self.Radius
+end
+
+function Combat:SetRing(enabled)
+    if self.RingConn then
+        self.RingConn:Disconnect()
+        self.RingConn = nil
     end
-    if whitelistFriends then
-        local ok, isFriend = pcall(function()
-            return LocalPlayer:IsFriendsWith(player.UserId)
-        end)
-        if ok and isFriend then
-            return true
+    if self.Ring then
+        self.Ring:Destroy()
+        self.Ring = nil
+    end
+    if not enabled then return end
+
+    local ring = Instance.new("CylinderHandleAdornment")
+    ring.Name = "SilenceRing"
+    ring.Adornee = workspace.Terrain
+    ring.Color3 = Color3.fromRGB(255, 60, 60)
+    ring.Transparency = 0.35
+    ring.Height = 0.1
+    ring.Radius = self.Radius
+    ring.Parent = LocalPlayer:FindFirstChildOfClass("PlayerGui") or workspace
+    self.Ring = ring
+
+    self.RingConn = RunService.Heartbeat:Connect(function()
+        self:UpdateRing()
+    end)
+end
+
+function Combat:RefreshRing()
+    self:SetRing(self.ShowRing and self.ActiveMode == "aura")
+end
+
+function Combat:IsProtected(plr)
+    if not plr or plr == LocalPlayer then return true end
+    if self.Whitelist[plr.Name] then return true end
+    return self.ProtectFriends and self.Friends[plr] == true
+end
+
+function Combat:HasSpawnProtection(char)
+    if not self.SkipProtected or not char then return false end
+    local protectedUntil = char:GetAttribute("SpawnProtectedUntil")
+    return type(protectedUntil) == "number" and workspace:GetServerTimeNow() < protectedUntil
+end
+
+local function isInBrawl(char)
+    return char ~= nil and char:GetAttribute("LastMapCFrame") ~= nil
+end
+
+local function isFightingBrawl(char)
+    return char ~= nil and char:GetAttribute("InBattle") == true
+end
+
+function Combat:IsReachable(plr, char)
+    if not char or char:GetAttribute("IsRebirthing") then return false end
+    local myMap = LocalPlayer:FindFirstChild("currentMap")
+    local theirMap = plr:FindFirstChild("currentMap")
+    if (myMap and PEACEFUL_MAPS[myMap.Value]) or (theirMap and PEACEFUL_MAPS[theirMap.Value]) then
+        return false
+    end
+    local myChar = LocalPlayer.Character
+    if myChar and isInBrawl(myChar) then
+        return isFightingBrawl(myChar) and isFightingBrawl(char)
+    end
+    return not isInBrawl(char)
+end
+
+function Combat:UpdateDamage()
+    local ls = LocalPlayer:FindFirstChild("leaderstats")
+    local str = ls and ls:FindFirstChild("Strength")
+    local strengthVal = str and str.Value or 0
+    local demon = LocalPlayer:GetAttribute("UltimateDemonDamage") or 0
+    self.Damage = strengthVal * PUNCH.Damage * (1 + demon * PUNCH.DemonDamage)
+end
+
+function Combat:HitsWith(damage, humanoid, waitSeconds)
+    local regen = humanoid.MaxHealth * PUNCH.Regeneration
+    local hp = math.min(humanoid.Health + regen * waitSeconds, humanoid.MaxHealth)
+    if damage <= 0 then return math.huge end
+    if hp <= damage then return 1 end
+    local progress = damage - regen * PUNCH.Resend
+    return progress > 0 and (1 + math.ceil((hp - damage) / progress)) or math.huge
+end
+
+function Combat:Assess(plr)
+    if plr == LocalPlayer or self:IsProtected(plr) then return nil end
+    local skipped = self.Skipped[plr]
+    if skipped and os.clock() < skipped.Until then return nil end
+
+    local char, humanoid, root = getCharacterParts(plr)
+    if not char or not humanoid or not root or humanoid.Health <= 0 then return nil end
+    if self:HasSpawnProtection(char) or not self:IsReachable(plr, char) then return nil end
+
+    local protectedUntil = char:GetAttribute("SpawnProtectedUntil") or 0
+    local waitSeconds = math.max(protectedUntil - workspace:GetServerTimeNow(), 0)
+
+    return {
+        Player = plr,
+        Character = char,
+        Humanoid = humanoid,
+        Root = root,
+        Hits = self:HitsWith(self.Damage, humanoid, waitSeconds),
+        Wait = waitSeconds,
+    }
+end
+
+function Combat:IsOnlyTarget(plr)
+    if not self.KillList[plr.Name] then return false end
+    for _, other in ipairs(Players:GetPlayers()) do
+        if other ~= plr and other ~= LocalPlayer and self.KillList[other.Name] then
+            return false
         end
     end
-    return false
+    return true
 end
 
-local function hasSpawnProtection(character)
-    if not character then return false end
-
-    local protectedUntil = character:GetAttribute("SpawnProtectedUntil")
-    if type(protectedUntil) == "number" and workspace:GetServerTimeNow() < protectedUntil then
-        return true
+function Combat:AcceptsTarget(target)
+    if self.ActiveMode == "killList" then
+        if not self.KillList[target.Player.Name] then return false end
+        return target.Hits <= self.MaxHits or (target.Hits < math.huge and self:IsOnlyTarget(target.Player))
     end
-
-    local highlight = character:FindFirstChild("spawnProtectionHighlight")
-    if highlight and highlight:IsA("Highlight") and highlight.FillTransparency < 0.95 then
-        return true
+    if self.ActiveMode == "aura" then
+        local _, _, myRoot = getMyCharacterParts()
+        if not myRoot then return false end
+        return target.Hits <= self.MaxHits
+            and target.Wait <= HUNT.DrawNearSeconds
+            and (target.Root.Position - self:Center()).Magnitude <= self.Radius
     end
-
-    local head = character:FindFirstChild("Head")
-    local gui = head and head:FindFirstChild("spawnProtectionGui")
-    local label = gui and gui:FindFirstChild("shieldLabel")
-    if label and label:IsA("TextLabel") and label.TextTransparency < 0.95 then
-        return true
-    end
-
-    return false
+    return target.Hits <= self.MaxHits
 end
 
-local function getRoot(player)
-    if not player or isWhitelisted(player) then
-        return nil
+function Combat:PickTarget()
+    if not getMyCharacterParts() then return nil end
+    self:UpdateDamage()
+    local best, bestScore
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local target = self:Assess(plr)
+        if target and self:AcceptsTarget(target) then
+            local score = target.Wait + target.Hits * PUNCH.Resend
+            if not best or score < bestScore then
+                best = target
+                bestScore = score
+            end
+        end
     end
-    local char = player.Character
-    if not char then
-        return nil
-    end
-    if skipProtected and hasSpawnProtection(char) then
-        return nil
-    end
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    if not humanoid or humanoid.Health <= 0 then
-        return nil
-    end
-    return char:FindFirstChild("HumanoidRootPart")
+    return best
 end
 
-local function getMyRoot()
+function Combat:Skip(plr)
+    local prev = self.Skipped[plr]
+    local sec = prev and math.min(prev.Seconds * 2, HUNT.SkipLimit) or HUNT.SkipSeconds
+    self.Skipped[plr] = { Seconds = sec, Until = os.clock() + sec }
+end
+
+function Combat:HoverPlace(targetRoot)
+    local height = isFightingBrawl(LocalPlayer.Character) and HUNT.BrawlHeight or HUNT.KillHeight
+    return targetRoot.Position + Vector3.yAxis * height
+end
+
+function Combat:Hover(position)
+    local _, _, myRoot = getMyCharacterParts()
+    if not myRoot then return end
+    self.HoverPosition = position
+    myRoot.CFrame = CFrame.new(position)
+    myRoot.AssemblyLinearVelocity = Vector3.zero
+    myRoot.AssemblyAngularVelocity = Vector3.zero
+end
+
+function Combat:IsInReach(targetRoot)
+    local _, _, myRoot = getMyCharacterParts()
+    if not myRoot or not targetRoot then return false end
+    local offset = targetRoot.Position - myRoot.Position
+    return Vector3.new(offset.X, 0, offset.Z).Magnitude <= PUNCH.Reach
+end
+
+function Combat:IsFightable(target)
+    local _, _, myRoot = getMyCharacterParts()
+    if not myRoot or not target or not target.Root or not target.Root.Parent or target.Humanoid.Health <= 0 then
+        return false
+    end
+    return not self:IsProtected(target.Player) and self:IsReachable(target.Player, target.Character)
+end
+
+function Combat:RememberTool()
     local char = LocalPlayer.Character
-    local humanoid = char and char:FindFirstChildOfClass("Humanoid")
-    if not humanoid or humanoid.Health <= 0 then
-        return nil
-    end
-    return char:FindFirstChild("HumanoidRootPart")
-end
-
-local function saveOriginPosition()
-    local myRoot = getMyRoot()
-    if myRoot then
-        savedCFrame = myRoot.CFrame
+    if self.HeldTool == nil and char then
+        self.HeldTool = char:FindFirstChildOfClass("Tool") or false
     end
 end
 
-local function returnToOriginPosition()
-    local myRoot = getMyRoot()
-    if myRoot and savedCFrame then
+function Combat:EquipPunch()
+    local char, humanoid = getMyCharacterParts()
+    if not char or not humanoid or char:FindFirstChild(TOOL_NAME) then return end
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    local tool = backpack and backpack:FindFirstChild(TOOL_NAME)
+    if tool then
+        pcall(function() humanoid:EquipTool(tool) end)
+    end
+end
+
+function Combat:RestoreTool()
+    if self.HeldTool == nil then return end
+    local tool = self.HeldTool
+    self.HeldTool = nil
+    local char, humanoid = getMyCharacterParts()
+    local backpack = LocalPlayer:FindFirstChild("Backpack")
+    if tool and tool ~= false and tool.Parent == backpack and char and humanoid then
+        pcall(function() humanoid:EquipTool(tool) end)
+    end
+end
+
+function Combat:Punch(targetRoot)
+    self:EquipPunch()
+    local ev = LocalPlayer:FindFirstChild("muscleEvent")
+    if ev then
+        pcall(function()
+            ev:FireServer("punch", "rightHand")
+            ev:FireServer("punch", "leftHand")
+        end)
+    end
+    local char = LocalPlayer.Character
+    local tool = char and char:FindFirstChild(TOOL_NAME)
+    local handle = tool and (tool:FindFirstChild("Handle") or char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm"))
+    if handle and targetRoot and firetouchinterest then
+        pcall(function()
+            firetouchinterest(handle, targetRoot, 0)
+            firetouchinterest(handle, targetRoot, 1)
+        end)
+    end
+end
+
+function Combat:Depart()
+    local _, _, myRoot = getMyCharacterParts()
+    if myRoot and not self.PlaceCFrame then
+        self.PlaceCFrame = myRoot.CFrame
+    end
+    lockCameraToSavedPosition()
+end
+
+function Combat:Return()
+    local place = self.PlaceCFrame
+    self.PlaceCFrame = nil
+    self.HoverPosition = nil
+    local _, _, myRoot = getMyCharacterParts()
+    if place and myRoot then
+        myRoot.CFrame = place
         myRoot.AssemblyLinearVelocity = Vector3.zero
         myRoot.AssemblyAngularVelocity = Vector3.zero
-        myRoot.CFrame = savedCFrame
+    end
+    clearCameraAnchor()
+    if not spyEnabled then
+        restoreOwnCamera()
     end
 end
 
-local function getKillAllTarget()
-    local candidates = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if getRoot(plr) then
-            table.insert(candidates, plr)
-        end
-    end
+function Combat:Fight(target, staysClose)
+    self:RememberTool()
+    self.Target = target
+    local health = target.Humanoid.Health
+    local deadline = os.clock() + target.Wait + PUNCH.HitTimeout
+    local finalDeadline = deadline + (target.Hits == math.huge and 30 or target.Hits * PUNCH.Resend * 2)
+    local punchAt = 0
 
-    if #candidates == 0 then
-        currentKillAllTargetName = nil
-        return nil, nil
-    end
-
-    local now = os.clock()
-    local currentIndex = 0
-    for i, plr in ipairs(candidates) do
-        if plr.Name == currentKillAllTargetName then
-            currentIndex = i
+    while self.ActiveMode ~= nil and self:IsFightable(target) do
+        local now = os.clock()
+        if now > math.min(deadline, finalDeadline) then
+            self:Skip(target.Player)
             break
         end
-    end
 
-    local currentPlr = currentIndex > 0 and candidates[currentIndex] or nil
-    local currentRoot = currentPlr and getRoot(currentPlr)
-
-    if not currentRoot or (now - lastKillAllRotate) >= KILL_ALL_ROTATE_INTERVAL then
-        local nextIndex = (currentIndex % #candidates) + 1
-        currentPlr = candidates[nextIndex]
-        currentRoot = getRoot(currentPlr)
-        currentKillAllTargetName = currentPlr and currentPlr.Name or nil
-        lastKillAllRotate = now
-    end
-
-    return currentPlr, currentRoot
-end
-
-local function getNextValidTarget()
-    if activeMode == "killList" then
-        for _, name in ipairs(killList) do
-            if name ~= LocalPlayer.Name then
-                local plr = Players:FindFirstChild(name)
-                local root = getRoot(plr)
-                if root then
-                    return plr, root
-                end
-            end
+        if not staysClose then
+            self:Hover(self:HoverPlace(target.Root))
+        elseif not self:IsInReach(target.Root) then
+            break
         end
-    elseif activeMode == "killAll" then
-        return getKillAllTarget()
-    end
-    return nil, nil
-end
 
-local function hoverOverTarget(targetRoot)
-    local myRoot = getMyRoot()
-    if targetRoot and myRoot then
-        myRoot.AssemblyLinearVelocity = Vector3.zero
-        myRoot.AssemblyAngularVelocity = Vector3.zero
-        myRoot.CFrame = targetRoot.CFrame * LOCK_OFFSET
-    end
-end
+        lockCameraToSavedPosition()
 
-local function equipPunch()
-    local char = LocalPlayer.Character
-    if not char or char:FindFirstChild(TOOL_NAME) then return end
-
-    local humanoid = char:FindFirstChildOfClass("Humanoid")
-    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-    local tool = backpack and backpack:FindFirstChild(TOOL_NAME)
-
-    if humanoid and humanoid.Health > 0 and tool then
-        pcall(function()
-            humanoid:EquipTool(tool)
-        end)
-    end
-end
-
-local function firePunchRemote()
-    local muscleEvent = LocalPlayer:FindFirstChild("muscleEvent")
-    if not muscleEvent then return end
-
-    pcall(function()
-        muscleEvent:FireServer("punch", "rightHand")
-    end)
-end
-
-local function startPunchLoop(modeToken)
-    task.spawn(function()
-        while activeMode == modeToken do
-            local _, targetRoot = getNextValidTarget()
-            if targetRoot then
-                equipPunch()
-                firePunchRemote()
-            end
-            task.wait(PUNCH_INTERVAL)
+        if now >= punchAt then
+            punchAt = now + PUNCH.Resend
+            self:Punch(target.Root)
         end
-    end)
-end
 
-local killListSwitch
-local killAllSwitch
+        RunService.Heartbeat:Wait()
 
-local function bindCharacterEquipListeners(char)
-    disconnectAll(equipConnections)
-    if not char then return end
-
-    equipPunch()
-
-    table.insert(equipConnections, char.ChildRemoved:Connect(function(child)
-        if child.Name == TOOL_NAME and activeMode ~= nil then
-            task.defer(equipPunch)
+        local current = target.Humanoid.Health
+        if current < health then
+            self.Skipped[target.Player] = nil
+            deadline = os.clock() + PUNCH.HitTimeout
         end
-    end))
-
-    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-    if backpack then
-        table.insert(equipConnections, backpack.ChildAdded:Connect(function(child)
-            if child.Name == TOOL_NAME and activeMode ~= nil then
-                task.defer(equipPunch)
-            end
-        end))
+        health = current
     end
+
+    if target.Humanoid.Health <= 0 then
+        self.KilledAt = os.clock()
+    end
+    self.Target = nil
 end
 
 local function stopCombat(shouldReturn)
-    activeMode = nil
-    currentKillAllTargetName = nil
-    if tpConnection then
-        tpConnection:Disconnect()
-        tpConnection = nil
-    end
+    Combat.ActiveMode = nil
+    Combat.Target = nil
+    combatRunning = false
+    Combat:RefreshRing()
     disconnectAll(equipConnections)
-
-    if shouldReturn and isAttacking then
-        returnToOriginPosition()
+    Combat:RestoreTool()
+    if shouldReturn then
+        Combat:Return()
+    else
+        Combat.PlaceCFrame = nil
+        Combat.HoverPosition = nil
+        clearCameraAnchor()
+        if not spyEnabled then
+            restoreOwnCamera()
+        end
     end
-    isAttacking = false
-    savedCFrame = nil
-    clearCameraAnchor()
 end
 
 local function startCombat(mode)
-    local wasAttacking = isAttacking
-    local prevSaved = savedCFrame
     stopCombat(false)
+    Combat.ActiveMode = mode
+    combatRunning = true
+    Combat:RefreshRing()
 
-    activeMode = mode
-    killAllIndex = 0
-    lastKillAllRotate = 0
-
-    if wasAttacking and prevSaved then
-        isAttacking = true
-        savedCFrame = prevSaved
+    local _, _, startRoot = getMyCharacterParts()
+    if startRoot then
+        Combat.PlaceCFrame = startRoot.CFrame
         lockCameraToSavedPosition()
     end
 
-    tpConnection = RunService.RenderStepped:Connect(function()
-        local _, targetRoot = getNextValidTarget()
-        if targetRoot then
-            if not isAttacking then
-                saveOriginPosition()
-                isAttacking = true
-                lockCameraToSavedPosition()
-            end
-            hoverOverTarget(targetRoot)
-        else
-            if isAttacking then
-                returnToOriginPosition()
-                isAttacking = false
-                savedCFrame = nil
-                clearCameraAnchor()
+    task.spawn(function()
+        while combatRunning and Combat.ActiveMode == mode do
+            local target = Combat:PickTarget()
+
+            if not target then
+                local canLinger = Combat.PlaceCFrame ~= nil and (os.clock() - Combat.KilledAt) < HUNT.LingerSeconds
+                if canLinger then
+                    if Combat.HoverPosition then
+                        Combat:Hover(Combat.HoverPosition)
+                    end
+                    lockCameraToSavedPosition()
+                elseif Combat.PlaceCFrame then
+                    Combat:Return()
+                end
+                RunService.Heartbeat:Wait()
+            else
+                Combat:Depart()
+
+                if mode == "aura" then
+                    local staysClose = Combat:IsInReach(target.Root)
+                    Combat:Fight(target, staysClose)
+                    if Combat.PlaceCFrame then
+                        Combat:Return()
+                    end
+                else
+                    if target.Wait > HUNT.DrawNearSeconds then
+                        Combat:Hover(Combat:HoverPlace(target.Root))
+                        lockCameraToSavedPosition()
+                        RunService.Heartbeat:Wait()
+                    else
+                        Combat:Fight(target, false)
+                    end
+                end
             end
         end
     end)
-
-    bindCharacterEquipListeners(LocalPlayer.Character)
-    startPunchLoop(mode)
-
-    table.insert(equipConnections, LocalPlayer.CharacterAdded:Connect(function(char)
-        char:WaitForChild("HumanoidRootPart", 5)
-        if activeMode == mode then
-            bindCharacterEquipListeners(char)
-            if isAttacking then
-                task.defer(lockCameraToSavedPosition)
-            end
-        end
-    end))
 end
 
 local function setModeSwitch(mode, enabled)
     if switchingModes then return end
     switchingModes = true
-
     if enabled then
-        if mode == "killAll" and killListSwitch then
-            pcall(function() killListSwitch:Set(false) end)
-        elseif mode == "killList" and killAllSwitch then
-            pcall(function() killAllSwitch:Set(false) end)
-        end
+        if mode ~= "killAll" and killAllSwitch then pcall(function() killAllSwitch:Set(false) end) end
+        if mode ~= "killList" and killListSwitch then pcall(function() killListSwitch:Set(false) end) end
+        if mode ~= "aura" and auraSwitch then pcall(function() auraSwitch:Set(false) end) end
         startCombat(mode)
-    elseif activeMode == mode then
+    elseif Combat.ActiveMode == mode then
         stopCombat(true)
     end
-
     switchingModes = false
 end
 
--- Auto Kill All
-killAllSwitch = tab:AddSwitch("Auto Kill All", function(enabled)
-    setModeSwitch("killAll", enabled)
-end)
+-- UI Controls
+killAllSwitch = tab:AddSwitch("Auto Kill All", function(v) setModeSwitch("killAll", v) end)
 killAllSwitch:Set(false)
 
-local skipProtectedSwitch = tab:AddSwitch("Skip Spawn Protection", function(enabled)
-    skipProtected = enabled
+auraSwitch = tab:AddSwitch("Kill Aura", function(v) setModeSwitch("aura", v) end)
+auraSwitch:Set(false)
+
+local showRingSwitch = tab:AddSwitch("Show Ring", function(v)
+    Combat.ShowRing = v
+    Combat:RefreshRing()
 end)
+showRingSwitch:Set(true)
+
+local skipProtectedSwitch = tab:AddSwitch("Skip Spawn Protection", function(v) Combat.SkipProtected = v end)
 skipProtectedSwitch:Set(true)
 
--- Spy Controls
-local spyDropdown = tab:AddDropdown("Spy Player", function(selection)
-    local name = resolvePlayerName(selection)
-    if name == LocalPlayer.Name then
-        spyTargetName = nil
-        return
-    end
-    spyTargetName = name
-    if spyEnabled then
-        setSpyEnabled(true)
-    end
+local spyDropdown = tab:AddDropdown("Spy Player", function(v)
+    local name = resolvePlayerName(v)
+    spyTargetName = (name ~= LocalPlayer.Name) and name or nil
+    if spyEnabled then setSpyEnabled(true) end
 end)
-
-spySwitch = tab:AddSwitch("Spy Target", function(enabled)
-    setSpyEnabled(enabled)
-end)
+spySwitch = tab:AddSwitch("Spy Target", function(v) setSpyEnabled(v) end)
 spySwitch:Set(false)
 
--- Status Labels
 local killStatusLabel = tab:AddLabel("Kill List (0): None")
-
-local function updateKillListLabel()
-    removeFromTable(killList, LocalPlayer.Name)
-    if #killList == 0 then
-        killStatusLabel.Text = "Kill List (0): None"
-    else
-        killStatusLabel.Text = string.format("Kill List (%d): %s", #killList, table.concat(killList, ", "))
-    end
+local function refreshKillLabel()
+    local names = {}
+    for k, on in pairs(Combat.KillList) do if on then table.insert(names, k) end end
+    table.sort(names)
+    killStatusLabel.Text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
 end
 
--- Kill List Controls
-local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(selection)
-    local name = resolvePlayerName(selection)
-    if name and name ~= LocalPlayer.Name and not tableContains(killList, name) then
-        table.insert(killList, name)
-        updateKillListLabel()
-    end
+local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(v)
+    local name = resolvePlayerName(v)
+    if name and name ~= LocalPlayer.Name then Combat.KillList[name] = true; refreshKillLabel() end
 end)
-
-local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", function(selection)
-    local name = resolvePlayerName(selection)
-    if name then
-        removeFromTable(killList, name)
-        updateKillListLabel()
-    end
+local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", function(v)
+    local name = resolvePlayerName(v)
+    if name then Combat.KillList[name] = nil; refreshKillLabel() end
 end)
-
-tab:AddButton("Clear Kill List", function()
-    clearTable(killList)
-    updateKillListLabel()
-end)
-
-killListSwitch = tab:AddSwitch("Start Kill List", function(enabled)
-    setModeSwitch("killList", enabled)
-end)
+tab:AddButton("Clear Kill List", function() table.clear(Combat.KillList); refreshKillLabel() end)
+killListSwitch = tab:AddSwitch("Start Kill List", function(v) setModeSwitch("killList", v) end)
 killListSwitch:Set(false)
 
--- Whitelist Controls
 local whitelistStatusLabel = tab:AddLabel("Whitelist (0): None")
-
-local function updateWhitelistLabel()
-    removeFromTable(whitelist, LocalPlayer.Name)
-    if #whitelist == 0 then
-        whitelistStatusLabel.Text = "Whitelist (0): None"
-    else
-        whitelistStatusLabel.Text = string.format("Whitelist (%d): %s", #whitelist, table.concat(whitelist, ", "))
-    end
+local function refreshWhitelistLabel()
+    local names = {}
+    for k, on in pairs(Combat.Whitelist) do if on then table.insert(names, k) end end
+    table.sort(names)
+    whitelistStatusLabel.Text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
 end
 
-local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(selection)
-    local name = resolvePlayerName(selection)
-    if name and name ~= LocalPlayer.Name and not tableContains(whitelist, name) then
-        table.insert(whitelist, name)
-        updateWhitelistLabel()
-    end
+local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(v)
+    local name = resolvePlayerName(v)
+    if name and name ~= LocalPlayer.Name then Combat.Whitelist[name] = true; refreshWhitelistLabel() end
 end)
+local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", function(v)
+    local name = resolvePlayerName(v)
+    if name then Combat.Whitelist[name] = nil; refreshWhitelistLabel() end
+end)
+tab:AddButton("Clear Whitelist", function() table.clear(Combat.Whitelist); refreshWhitelistLabel() end)
 
-local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", function(selection)
-    local name = resolvePlayerName(selection)
-    if name then
-        removeFromTable(whitelist, name)
-        updateWhitelistLabel()
-    end
-end)
-
-tab:AddButton("Clear Whitelist", function()
-    clearTable(whitelist)
-    updateWhitelistLabel()
-end)
-
-local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(enabled)
-    whitelistFriends = enabled
-end)
+local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end)
 friendsSwitch:Set(false)
 
--- Dropdown Sync (Original)
-local allDropdowns = {
-    spyDropdown,
-    addKillDropdown,
-    removeKillDropdown,
-    addWhitelistDropdown,
-    removeWhitelistDropdown,
-}
-
-local function addPlayerToDropdowns(p)
-    if p == LocalPlayer then return end
-    displayNameToName[p.DisplayName] = p.Name
-    for _, dd in ipairs(allDropdowns) do
-        pcall(function()
-            dd:Add(p.DisplayName)
-        end)
-    end
-end
-
-local function RefreshDropdowns()
-    pcall(function()
-        for _, p in ipairs(game.Players:GetPlayers()) do
-            if p ~= LocalPlayer then
-                addPlayerToDropdowns(p)
-            end
-        end
+local allDropdowns = { spyDropdown, addKillDropdown, removeKillDropdown, addWhitelistDropdown, removeWhitelistDropdown }
+local function addPlayer(plr)
+    if plr == LocalPlayer then return end
+    local lbl = playerLabel(plr)
+    labelToUsername[lbl] = plr.Name
+    for _, dd in ipairs(allDropdowns) do pcall(function() dd:Add(lbl) end) end
+    task.spawn(function()
+        local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, plr.UserId)
+        if ok then Combat.Friends[plr] = isFriend end
     end)
 end
 
-RefreshDropdowns()
-
-table.insert(playerConnections, game.Players.PlayerAdded:Connect(function(p)
-    task.wait(1)
-    if p ~= LocalPlayer then
-        addPlayerToDropdowns(p)
-    end
-end))
-
+for _, plr in ipairs(Players:GetPlayers()) do addPlayer(plr) end
+table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr) task.wait(1); addPlayer(plr) end))
 table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
-    removeFromTable(killList, plr.Name)
-    removeFromTable(whitelist, plr.Name)
-    if currentKillAllTargetName == plr.Name then
-        currentKillAllTargetName = nil
-    end
-    if spyTargetName == plr.Name then
-        spyTargetName = nil
-        setSpyEnabled(false)
-        if spySwitch then
-            pcall(function() spySwitch:Set(false) end)
-        end
-    end
-    updateKillListLabel()
-    updateWhitelistLabel()
+    Combat.KillList[plr.Name] = nil
+    Combat.Whitelist[plr.Name] = nil
+    Combat.Friends[plr] = nil
+    Combat.Skipped[plr] = nil
+    refreshKillLabel()
+    refreshWhitelistLabel()
 end))
-
-LocalPlayer.AncestryChanged:Connect(function(_, parent)
-    if not parent then
-        stopCombat(false)
-        setSpyEnabled(false)
-        disconnectAll(playerConnections)
-    end
-end)
