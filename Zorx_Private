@@ -220,6 +220,22 @@ Tab:AddButton("Anti Lag", function()
     end
 end)
 
+Tab:AddSwitch("Lock Position", function(Value)
+    if Value then
+        local currentPos = game.Players.LocalPlayer.Character.HumanoidRootPart.CFrame
+        getgenv().posLock = game:GetService("RunService").Heartbeat:Connect(function()
+            if game.Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
+                game.Players.LocalPlayer.Character.HumanoidRootPart.CFrame = currentPos
+            end
+        end)
+    else
+        if getgenv().posLock then
+            getgenv().posLock:Disconnect()
+            getgenv().posLock = nil
+        end
+    end
+end)
+
 local HidePetsSwitch = Tab:AddSwitch("Hide Pets", function(state)
     local showPetsEvent = game:GetService("ReplicatedStorage")
         :WaitForChild("rEvents")
