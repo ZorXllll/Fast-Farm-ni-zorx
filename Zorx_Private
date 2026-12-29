@@ -824,6 +824,13 @@ local grindingPets = {
     'Mythic Boss Pet'
 }
 
+local rebirthPets = {
+    'Tribal Overlord',
+    'Titanium Hydra',
+    'Eclipse Devourer',
+    'Celestial Polaris Kitsune'
+}
+
 -- Shared rebirth tracker state (persists across ON/OFF toggles)
 local startRebirths = nil
 local accumulatedElapsed = 0
@@ -1101,15 +1108,15 @@ local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(state)
 
             unequipAllPets()
             task.wait(0.1)
-            equipPets({ 'Tribal Overlord' })
-            task.wait(0.15)
+            equipPets(rebirthPets)
+            task.wait(0.1)
 
             local startVal = rebStat.Value
             local attempts = 0
             repeat
                 invokeRebirth()
                 attempts += 1
-                task.wait(0.15)
+                task.wait(0.1)
             until rebStat.Value > startVal or attempts >= 40 or not fastRebirth or runToken ~= currentToken
 
             task.wait(0.1)
