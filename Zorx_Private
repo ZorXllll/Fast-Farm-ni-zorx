@@ -1526,21 +1526,13 @@ local TOOL_NAME = "Punch"
 local PUNCH = {
     Reach = 18,
     Resend = 0.05,
-    Damage = 1 / 15,
-    DemonDamage = 0.1,
-    Regeneration = 0.01,
-    HitTimeout = 1.5,
 }
 
 local HUNT = {
-    SafeDistance = 10,
     KillHeight = 1000,
     BrawlHeight = 12,
     DrawNearSeconds = 0.2,
     LingerSeconds = 6,
-    SkipSeconds = 10,
-    SkipLimit = 300,
-    FriendRetrySeconds = 5,
 }
 
 local PEACEFUL_MAPS = {
@@ -1551,14 +1543,11 @@ local PEACEFUL_MAPS = {
 local Combat = {
     Whitelist = {},
     KillList = {},
-    Skipped = setmetatable({}, { __mode = "k" }),
     Friends = setmetatable({}, { __mode = "k" }),
-    MaxHits = 10,
     Radius = 50,
     ProtectFriends = false,
     SkipProtected = true,
     ShowRing = true,
-    Damage = 0,
     KilledAt = -math.huge,
     Target = nil,
     PlaceCFrame = nil,
@@ -1681,23 +1670,17 @@ local function applySpySubject()
     end
 end
 
-local function syncCamera()
-    if spyEnabled then
-        applySpySubject()
-    elseif Combat.ActiveMode and Combat.PlaceCFrame then
-        lockCameraToSavedPosition()
-    else
-        clearCameraAnchor()
-        restoreOwnCamera()
-    end
-end
-
 local function setSpyEnabled(enabled)
     spyEnabled = enabled
     disconnectAll(spyConnections)
 
     if not enabled then
-        syncCamera()
+        if Combat.ActiveMode and Combat.PlaceCFrame then
+            lockCameraToSavedPosition()
+        else
+            clearCameraAnchor()
+            restoreOwnCamera()
+        end
         return
     end
 
@@ -1720,7 +1703,6 @@ local function setSpyEnabled(enabled)
     end))
 end
 
--- Aura Ring Visual (SilenceRing style)
 function Combat:Center()
     if self.PlaceCFrame then
         return self.PlaceCFrame.Position
@@ -1773,8 +1755,11 @@ end
 
 function Combat:IsProtected(plr)
     if not plr or plr == LocalPlayer then return true end
-    if self.Whitelist[plr.Name] then return true end
-    return self.ProtectFriends and self.Friends[plr] == true
+    if self.ActiveMode ~= "killList" then
+        if self.Whitelist[plr.Name] then return true end
+        if self.ProtectFriends and self.Friends[plr] == true then return true end
+    end
+    return false
 end
 
 function Combat:HasSpawnProtection(char)
@@ -1805,27 +1790,8 @@ function Combat:IsReachable(plr, char)
     return not isInBrawl(char)
 end
 
-function Combat:UpdateDamage()
-    local ls = LocalPlayer:FindFirstChild("leaderstats")
-    local str = ls and ls:FindFirstChild("Strength")
-    local strengthVal = str and str.Value or 0
-    local demon = LocalPlayer:GetAttribute("UltimateDemonDamage") or 0
-    self.Damage = strengthVal * PUNCH.Damage * (1 + demon * PUNCH.DemonDamage)
-end
-
-function Combat:HitsWith(damage, humanoid, waitSeconds)
-    local regen = humanoid.MaxHealth * PUNCH.Regeneration
-    local hp = math.min(humanoid.Health + regen * waitSeconds, humanoid.MaxHealth)
-    if damage <= 0 then return math.huge end
-    if hp <= damage then return 1 end
-    local progress = damage - regen * PUNCH.Resend
-    return progress > 0 and (1 + math.ceil((hp - damage) / progress)) or math.huge
-end
-
 function Combat:Assess(plr)
     if plr == LocalPlayer or self:IsProtected(plr) then return nil end
-    local skipped = self.Skipped[plr]
-    if skipped and os.clock() < skipped.Until then return nil end
 
     local char, humanoid, root = getCharacterParts(plr)
     if not char or not humanoid or not root or humanoid.Health <= 0 then return nil end
@@ -1839,58 +1805,38 @@ function Combat:Assess(plr)
         Character = char,
         Humanoid = humanoid,
         Root = root,
-        Hits = self:HitsWith(self.Damage, humanoid, waitSeconds),
         Wait = waitSeconds,
     }
 end
 
-function Combat:IsOnlyTarget(plr)
-    if not self.KillList[plr.Name] then return false end
-    for _, other in ipairs(Players:GetPlayers()) do
-        if other ~= plr and other ~= LocalPlayer and self.KillList[other.Name] then
-            return false
-        end
-    end
-    return true
-end
-
 function Combat:AcceptsTarget(target)
     if self.ActiveMode == "killList" then
-        if not self.KillList[target.Player.Name] then return false end
-        return target.Hits <= self.MaxHits or (target.Hits < math.huge and self:IsOnlyTarget(target.Player))
+        return self.KillList[target.Player.Name] == true
     end
     if self.ActiveMode == "aura" then
         local _, _, myRoot = getMyCharacterParts()
         if not myRoot then return false end
-        return target.Hits <= self.MaxHits
-            and target.Wait <= HUNT.DrawNearSeconds
-            and (target.Root.Position - self:Center()).Magnitude <= self.Radius
+        return (target.Root.Position - self:Center()).Magnitude <= self.Radius
     end
-    return target.Hits <= self.MaxHits
+    return true
 end
 
 function Combat:PickTarget()
-    if not getMyCharacterParts() then return nil end
-    self:UpdateDamage()
-    local best, bestScore
+    local _, _, myRoot = getMyCharacterParts()
+    if not myRoot then return nil end
 
+    local best, bestDist = nil, math.huge
     for _, plr in ipairs(Players:GetPlayers()) do
         local target = self:Assess(plr)
         if target and self:AcceptsTarget(target) then
-            local score = target.Wait + target.Hits * PUNCH.Resend
-            if not best or score < bestScore then
+            local dist = (target.Root.Position - myRoot.Position).Magnitude
+            if dist < bestDist then
                 best = target
-                bestScore = score
+                bestDist = dist
             end
         end
     end
     return best
-end
-
-function Combat:Skip(plr)
-    local prev = self.Skipped[plr]
-    local sec = prev and math.min(prev.Seconds * 2, HUNT.SkipLimit) or HUNT.SkipSeconds
-    self.Skipped[plr] = { Seconds = sec, Until = os.clock() + sec }
 end
 
 function Combat:HoverPlace(targetRoot)
@@ -1917,6 +1863,9 @@ end
 function Combat:IsFightable(target)
     local _, _, myRoot = getMyCharacterParts()
     if not myRoot or not target or not target.Root or not target.Root.Parent or target.Humanoid.Health <= 0 then
+        return false
+    end
+    if self.ActiveMode == "killList" and not self.KillList[target.Player.Name] then
         return false
     end
     return not self:IsProtected(target.Player) and self:IsReachable(target.Player, target.Character)
@@ -1997,17 +1946,10 @@ end
 function Combat:Fight(target, staysClose)
     self:RememberTool()
     self.Target = target
-    local health = target.Humanoid.Health
-    local deadline = os.clock() + target.Wait + PUNCH.HitTimeout
-    local finalDeadline = deadline + (target.Hits == math.huge and 30 or target.Hits * PUNCH.Resend * 2)
     local punchAt = 0
 
     while self.ActiveMode ~= nil and self:IsFightable(target) do
         local now = os.clock()
-        if now > math.min(deadline, finalDeadline) then
-            self:Skip(target.Player)
-            break
-        end
 
         if not staysClose then
             self:Hover(self:HoverPlace(target.Root))
@@ -2023,13 +1965,6 @@ function Combat:Fight(target, staysClose)
         end
 
         RunService.Heartbeat:Wait()
-
-        local current = target.Humanoid.Health
-        if current < health then
-            self.Skipped[target.Player] = nil
-            deadline = os.clock() + PUNCH.HitTimeout
-        end
-        health = current
     end
 
     if target.Humanoid.Health <= 0 then
@@ -2204,7 +2139,6 @@ table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
     Combat.KillList[plr.Name] = nil
     Combat.Whitelist[plr.Name] = nil
     Combat.Friends[plr] = nil
-    Combat.Skipped[plr] = nil
     refreshKillLabel()
     refreshWhitelistLabel()
 end))
