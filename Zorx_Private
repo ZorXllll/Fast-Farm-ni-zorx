@@ -816,6 +816,8 @@ local grindingPets = {
     'Peppermint Griffin',
     'Winter Seraph',
     'Swift Samurai',
+	'Omega Overlord',
+	'Inferno Drake',
     'Common Boss Pet',
     'Rare Boss Pet',
     'Epic Boss Pet',
