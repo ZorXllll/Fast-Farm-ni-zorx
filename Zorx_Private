@@ -1943,6 +1943,55 @@ PlacesTab:AddButton("Teleport", function()
     end
 end)
 
+PlacesTab:AddLabel("Teleport to player")
+
+local Players = game:GetService("Players")
+local localPlayer = Players.LocalPlayer
+local selectedPlayer = nil
+
+local function formatPlayerLabel(p)
+    if p.DisplayName ~= p.Name then
+        return string.format("%s (@%s)", p.DisplayName, p.Name)
+    end
+    return p.Name
+end
+
+local function getPlayerFromLabel(label)
+    if not label then return nil end
+    local username = label:match("%(@(.-)%)$") or label
+    return Players:FindFirstChild(username)
+end
+
+local singleTargetDropdown = PlacesTab:AddDropdown("Select Player", function(selected)
+    selectedPlayer = getPlayerFromLabel(selected)
+end)
+
+local function addPlayerToDropdown(p)
+    if p ~= localPlayer and p.Parent == Players then
+        pcall(function()
+            singleTargetDropdown:Add(formatPlayerLabel(p))
+        end)
+    end
+end
+
+for _, p in ipairs(Players:GetPlayers()) do
+    addPlayerToDropdown(p)
+end
+
+Players.PlayerAdded:Connect(function(p)
+    task.wait(1)
+    addPlayerToDropdown(p)
+end)
+
+PlacesTab:AddButton("Teleport to Player", function()
+    if selectedPlayer and selectedPlayer.Character and selectedPlayer.Character:FindFirstChild("HumanoidRootPart") then
+        local localChar = localPlayer.Character
+        if localChar and localChar:FindFirstChild("HumanoidRootPart") then
+            localChar.HumanoidRootPart.CFrame = selectedPlayer.Character.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3)
+        end
+    end
+end)
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
