@@ -2001,71 +2001,12 @@ PlacesTab:AddButton("Teleport to Player", function()
 end)
 
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 
-local LocalPlayer = Players.LocalPlayer
-if not window then
-    warn("Killing tab: window is nil")
-    return
-end
-local tab = window:AddTab("Killing")
-
-local TOOL_NAME = "Punch"
-
-local PUNCH = {
-    Reach = 18,
-    Resend = 0.05,
-}
-
-local HUNT = {
-    KillHeight = 1000,
-    BrawlHeight = 12,
-    DrawNearSeconds = 0.2,
-    LingerSeconds = 6,
-}
-
-local PEACEFUL_MAPS = {
-    ["Christmas Map"] = true,
-    ["Trade Plaza"] = true,
-}
-
-local Combat = {
-    Whitelist = {}, -- [userId] = true
-    KillList = {}, -- [userId] = true
-    Friends = setmetatable({}, { __mode = "k" }),
-    Radius = 50,
-    ProtectFriends = false,
-    SkipProtected = true,
-    ShowRing = true,
-    KilledAt = -math.huge,
-    Target = nil,
-    PlaceCFrame = nil,
-    HoverPosition = nil,
-    HeldTool = nil,
-    CameraAnchor = nil,
-    Ring = nil,
-    RingConn = nil,
-    ActiveMode = nil,
-}
-
-local equipConnections = {}
-local playerConnections = {}
-local spyConnections = {}
-local combatRunning = false
-local switchingModes = false
-local refreshGeneration = 0
-
-local spyTargetUserId = nil
-local spySelectedLabel = nil
-local spyEnabled = false
-local spySwitch, killAllSwitch, killListSwitch, auraSwitch
-
+local selectedUserId = nil
+local selectedLabel = nil
+local isTargetActive = false
 local labelToUserId = {}
-local userIdToName = {}
-local selectedAddKillUserId = nil
-local selectedRemoveKillUserId = nil
-local selectedAddWhitelistUserId = nil
-local selectedRemoveWhitelistUserId = nil
+local playerDropdown = nil
 
 local function formatPlayerLabel(plr)
     if plr.DisplayName == plr.Name then
@@ -2074,716 +2015,86 @@ local function formatPlayerLabel(plr)
     return string.format("%s (@%s)", plr.DisplayName, plr.Name)
 end
 
-local function setLabelText(labelObj, text)
-    if not labelObj then return end
+local function safeRefreshDropdown(list)
+    if not playerDropdown then return end
     pcall(function()
-        if labelObj.Set then
-            labelObj:Set(text)
-        else
-            labelObj.Text = text
+        if playerDropdown.Refresh then
+            playerDropdown:Refresh(list)
+        elseif playerDropdown.Update then
+            playerDropdown:Update(list)
         end
     end)
 end
 
-local function syncDropdown(dropdown, list, preferredLabel)
-    if not dropdown then return end
+local function safeSetDropdown(label)
+    if not playerDropdown or not label then return end
     pcall(function()
-        if dropdown.Refresh then
-            dropdown:Refresh(list)
-        elseif dropdown.Update then
-            dropdown:Update(list)
-        end
-    end)
-    if preferredLabel then
-        pcall(function()
-            if dropdown.Set then
-                dropdown:Set(preferredLabel)
-            end
-        end)
-    end
-end
-
-local function resolvePlayerFromSelection(selection)
-    if not selection then return nil end
-
-    local userId = labelToUserId[selection]
-    if userId then
-        local plr = Players:GetPlayerByUserId(userId)
-        if plr and plr ~= LocalPlayer then
-            return plr
-        end
-    end
-
-    local atUser = tostring(selection):match("@([%w_]+)")
-    local needle = atUser or tostring(selection)
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and (plr.Name == needle or plr.DisplayName == selection) then
-            return plr
-        end
-    end
-
-    return nil
-end
-
-local function disconnectAll(list)
-    for i = #list, 1, -1 do
-        local conn = list[i]
-        if conn and conn.Disconnect then
-            conn:Disconnect()
-        end
-        list[i] = nil
-    end
-end
-
-local function getCharacterParts(plr)
-    local char = plr and plr.Character
-    if not char then return nil, nil, nil end
-    return char, char:FindFirstChildOfClass("Humanoid"), char:FindFirstChild("HumanoidRootPart")
-end
-
-local function getMyCharacterParts()
-    local char, humanoid, root = getCharacterParts(LocalPlayer)
-    if not char or not humanoid or not root or humanoid.Health <= 0 then
-        return nil, nil, nil
-    end
-    return char, humanoid, root
-end
-
-local function restoreOwnCamera()
-    local cam = workspace.CurrentCamera
-    local _, humanoid = getMyCharacterParts()
-    if cam then
-        cam.CameraType = Enum.CameraType.Custom
-        if humanoid then
-            cam.CameraSubject = humanoid
-        end
-    end
-end
-
-local function clearCameraAnchor()
-    if Combat.CameraAnchor then
-        Combat.CameraAnchor:Destroy()
-        Combat.CameraAnchor = nil
-    end
-end
-
-local function lockCameraToSavedPosition()
-    if spyEnabled or not Combat.PlaceCFrame then return end
-
-    if not Combat.CameraAnchor or not Combat.CameraAnchor.Parent then
-        local part = Instance.new("Part")
-        part.Name = "OriginCamAnchor"
-        part.Size = Vector3.new(1, 1, 1)
-        part.Transparency = 1
-        part.Anchored = true
-        part.CanCollide = false
-        part.CanQuery = false
-        part.CanTouch = false
-        part.Parent = workspace
-        Combat.CameraAnchor = part
-    end
-
-    Combat.CameraAnchor.CFrame = Combat.PlaceCFrame * CFrame.new(0, 1.5, 0)
-
-    local cam = workspace.CurrentCamera
-    if cam then
-        cam.CameraType = Enum.CameraType.Custom
-        cam.CameraSubject = Combat.CameraAnchor
-    end
-end
-
-local function applySpySubject()
-    if not spyEnabled or not spyTargetUserId or spyTargetUserId == LocalPlayer.UserId then return end
-    local target = Players:GetPlayerByUserId(spyTargetUserId)
-    local _, humanoid, root = getCharacterParts(target)
-    local subject = humanoid or root
-    local cam = workspace.CurrentCamera
-    if cam and subject then
-        cam.CameraType = Enum.CameraType.Custom
-        cam.CameraSubject = subject
-    end
-end
-
-local function setSpyEnabled(enabled)
-    spyEnabled = enabled
-    disconnectAll(spyConnections)
-
-    if not enabled then
-        if Combat.ActiveMode and Combat.PlaceCFrame then
-            lockCameraToSavedPosition()
-        else
-            clearCameraAnchor()
-            restoreOwnCamera()
-        end
-        return
-    end
-
-    applySpySubject()
-
-    local target = spyTargetUserId and Players:GetPlayerByUserId(spyTargetUserId)
-    if target and target ~= LocalPlayer then
-        table.insert(spyConnections, target.CharacterAdded:Connect(function(char)
-            char:WaitForChild("Humanoid", 5)
-            if spyEnabled and spyTargetUserId == target.UserId then
-                applySpySubject()
-            end
-        end))
-    end
-
-    table.insert(spyConnections, LocalPlayer.CharacterAdded:Connect(function()
-        if spyEnabled then
-            task.defer(applySpySubject)
-        end
-    end))
-end
-
-function Combat:Center()
-    if self.PlaceCFrame then
-        return self.PlaceCFrame.Position
-    end
-    local _, _, myRoot = getMyCharacterParts()
-    return myRoot and myRoot.Position or Vector3.zero
-end
-
-function Combat:UpdateRing()
-    if not self.Ring then return end
-    local _, humanoid, myRoot = getMyCharacterParts()
-    local isShown = humanoid ~= nil and myRoot ~= nil
-    self.Ring.Visible = isShown
-    if not isShown then return end
-
-    local height = humanoid.HipHeight + myRoot.Size.Y / 2 - 0.2
-    self.Ring.CFrame = CFrame.new(self:Center() - Vector3.yAxis * height) * CFrame.Angles(math.pi / 2, 0, 0)
-    self.Ring.Radius = self.Radius
-end
-
-function Combat:SetRing(enabled)
-    if self.RingConn then
-        self.RingConn:Disconnect()
-        self.RingConn = nil
-    end
-    if self.Ring then
-        self.Ring:Destroy()
-        self.Ring = nil
-    end
-    if not enabled then return end
-
-    local ring = Instance.new("CylinderHandleAdornment")
-    ring.Name = "SilenceRing"
-    ring.Adornee = workspace.Terrain
-    ring.Color3 = Color3.fromRGB(255, 60, 60)
-    ring.Transparency = 0.35
-    ring.Height = 0.1
-    ring.Radius = self.Radius
-    ring.Parent = LocalPlayer:FindFirstChildOfClass("PlayerGui") or workspace
-    self.Ring = ring
-
-    self.RingConn = RunService.Heartbeat:Connect(function()
-        self:UpdateRing()
-    end)
-end
-
-function Combat:RefreshRing()
-    self:SetRing(self.ShowRing and self.ActiveMode == "aura")
-end
-
-function Combat:IsProtected(plr)
-    if not plr or plr == LocalPlayer then return true end
-    if self.ActiveMode ~= "killList" then
-        if self.Whitelist[plr.UserId] then return true end
-        if self.ProtectFriends and self.Friends[plr] == true then return true end
-    end
-    return false
-end
-
-function Combat:HasSpawnProtection(char)
-    if not self.SkipProtected or not char then return false end
-    local protectedUntil = char:GetAttribute("SpawnProtectedUntil")
-    return type(protectedUntil) == "number" and workspace:GetServerTimeNow() < protectedUntil
-end
-
-local function isInBrawl(char)
-    return char ~= nil and char:GetAttribute("LastMapCFrame") ~= nil
-end
-
-local function isFightingBrawl(char)
-    return char ~= nil and char:GetAttribute("InBattle") == true
-end
-
-function Combat:IsReachable(plr, char)
-    if not char or char:GetAttribute("IsRebirthing") then return false end
-    local myMap = LocalPlayer:FindFirstChild("currentMap")
-    local theirMap = plr:FindFirstChild("currentMap")
-    if (myMap and PEACEFUL_MAPS[myMap.Value]) or (theirMap and PEACEFUL_MAPS[theirMap.Value]) then
-        return false
-    end
-    local myChar = LocalPlayer.Character
-    if myChar and isInBrawl(myChar) then
-        return isFightingBrawl(myChar) and isFightingBrawl(char)
-    end
-    return not isInBrawl(char)
-end
-
-function Combat:Assess(plr)
-    if plr == LocalPlayer or self:IsProtected(plr) then return nil end
-
-    local char, humanoid, root = getCharacterParts(plr)
-    if not char or not humanoid or not root or humanoid.Health <= 0 then return nil end
-    if self:HasSpawnProtection(char) or not self:IsReachable(plr, char) then return nil end
-
-    local protectedUntil = char:GetAttribute("SpawnProtectedUntil") or 0
-    local waitSeconds = math.max(protectedUntil - workspace:GetServerTimeNow(), 0)
-
-    return {
-        Player = plr,
-        Character = char,
-        Humanoid = humanoid,
-        Root = root,
-        Wait = waitSeconds,
-    }
-end
-
-function Combat:AcceptsTarget(target)
-    if self.ActiveMode == "killList" then
-        return self.KillList[target.Player.UserId] == true
-    end
-    if self.ActiveMode == "aura" then
-        local _, _, myRoot = getMyCharacterParts()
-        if not myRoot then return false end
-        return (target.Root.Position - self:Center()).Magnitude <= self.Radius
-    end
-    return true
-end
-
-function Combat:PickTarget()
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot then return nil end
-
-    local best, bestDist = nil, math.huge
-    for _, plr in ipairs(Players:GetPlayers()) do
-        local target = self:Assess(plr)
-        if target and self:AcceptsTarget(target) then
-            local dist = (target.Root.Position - myRoot.Position).Magnitude
-            if dist < bestDist then
-                best = target
-                bestDist = dist
-            end
-        end
-    end
-    return best
-end
-
-function Combat:HoverPlace(targetRoot)
-    local height = isFightingBrawl(LocalPlayer.Character) and HUNT.BrawlHeight or HUNT.KillHeight
-    return targetRoot.Position + Vector3.yAxis * height
-end
-
-function Combat:Hover(position)
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot then return end
-    self.HoverPosition = position
-    myRoot.CFrame = CFrame.new(position)
-    myRoot.AssemblyLinearVelocity = Vector3.zero
-    myRoot.AssemblyAngularVelocity = Vector3.zero
-end
-
-function Combat:IsInReach(targetRoot)
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot or not targetRoot then return false end
-    local offset = targetRoot.Position - myRoot.Position
-    return Vector3.new(offset.X, 0, offset.Z).Magnitude <= PUNCH.Reach
-end
-
-function Combat:IsFightable(target)
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot or not target then return false end
-
-    local char = target.Player and target.Player.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not char or not hum or not root or hum.Health <= 0 then
-        return false
-    end
-
-    target.Character = char
-    target.Humanoid = hum
-    target.Root = root
-
-    if self.ActiveMode == "killList" and not self.KillList[target.Player.UserId] then
-        return false
-    end
-    if self.ActiveMode == "aura" and (root.Position - self:Center()).Magnitude > self.Radius then
-        return false
-    end
-    return not self:IsProtected(target.Player) and self:IsReachable(target.Player, char)
-end
-
-function Combat:RememberTool()
-    local char = LocalPlayer.Character
-    if self.HeldTool == nil and char then
-        self.HeldTool = char:FindFirstChildOfClass("Tool") or false
-    end
-end
-
-function Combat:EquipPunch()
-    local char, humanoid = getMyCharacterParts()
-    if not char or not humanoid or char:FindFirstChild(TOOL_NAME) then return end
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    local tool = backpack and backpack:FindFirstChild(TOOL_NAME)
-    if tool then
-        pcall(function() humanoid:EquipTool(tool) end)
-    end
-end
-
-function Combat:RestoreTool()
-    if self.HeldTool == nil then return end
-    local tool = self.HeldTool
-    self.HeldTool = nil
-    local char, humanoid = getMyCharacterParts()
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    if tool and tool ~= false and tool.Parent == backpack and char and humanoid then
-        pcall(function() humanoid:EquipTool(tool) end)
-    end
-end
-
-function Combat:Punch(targetRoot)
-    self:EquipPunch()
-    local ev = LocalPlayer:FindFirstChild("muscleEvent")
-    if ev then
-        pcall(function()
-            ev:FireServer("punch", "rightHand")
-            ev:FireServer("punch", "leftHand")
-        end)
-    end
-    local char = LocalPlayer.Character
-    local tool = char and char:FindFirstChild(TOOL_NAME)
-    local handle = tool and (tool:FindFirstChild("Handle") or char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm"))
-    if handle and targetRoot and firetouchinterest then
-        pcall(function()
-            firetouchinterest(handle, targetRoot, 0)
-            firetouchinterest(handle, targetRoot, 1)
-        end)
-    end
-end
-
-function Combat:Depart()
-    local _, _, myRoot = getMyCharacterParts()
-    if myRoot and not self.PlaceCFrame then
-        self.PlaceCFrame = myRoot.CFrame
-    end
-    lockCameraToSavedPosition()
-end
-
-function Combat:Return()
-    local place = self.PlaceCFrame
-    self.PlaceCFrame = nil
-    self.HoverPosition = nil
-    local _, _, myRoot = getMyCharacterParts()
-    if place and myRoot then
-        myRoot.CFrame = place
-        myRoot.AssemblyLinearVelocity = Vector3.zero
-        myRoot.AssemblyAngularVelocity = Vector3.zero
-    end
-    clearCameraAnchor()
-    if not spyEnabled then
-        restoreOwnCamera()
-    end
-end
-
-function Combat:Fight(target, staysClose)
-    self:RememberTool()
-    self.Target = target
-    local punchAt = 0
-
-    while self.ActiveMode ~= nil and self:IsFightable(target) do
-        local now = os.clock()
-
-        if self.ActiveMode ~= "aura" and not staysClose then
-            self:Hover(self:HoverPlace(target.Root))
-        elseif staysClose and not self:IsInReach(target.Root) then
-            break
-        end
-
-        lockCameraToSavedPosition()
-
-        if now >= punchAt then
-            punchAt = now + PUNCH.Resend
-            self:Punch(target.Root)
-        end
-
-        RunService.Heartbeat:Wait()
-    end
-
-    if target.Humanoid and target.Humanoid.Health <= 0 then
-        self.KilledAt = os.clock()
-    end
-    self.Target = nil
-end
-
-local function stopCombat(shouldReturn)
-    Combat.ActiveMode = nil
-    Combat.Target = nil
-    combatRunning = false
-    Combat:RefreshRing()
-    disconnectAll(equipConnections)
-    Combat:RestoreTool()
-    if shouldReturn then
-        Combat:Return()
-    else
-        Combat.PlaceCFrame = nil
-        Combat.HoverPosition = nil
-        clearCameraAnchor()
-        if not spyEnabled then
-            restoreOwnCamera()
-        end
-    end
-end
-
-local function startCombat(mode)
-    stopCombat(false)
-    Combat.ActiveMode = mode
-    combatRunning = true
-    Combat:RefreshRing()
-
-    local _, _, startRoot = getMyCharacterParts()
-    if startRoot then
-        Combat.PlaceCFrame = startRoot.CFrame
-        lockCameraToSavedPosition()
-    end
-
-    task.spawn(function()
-        while combatRunning and Combat.ActiveMode == mode do
-            local target = Combat:PickTarget()
-
-            if not target then
-                local canLinger = mode ~= "aura" and Combat.PlaceCFrame ~= nil and (os.clock() - Combat.KilledAt) < HUNT.LingerSeconds
-                if canLinger then
-                    if Combat.HoverPosition then
-                        Combat:Hover(Combat.HoverPosition)
-                    end
-                    lockCameraToSavedPosition()
-                elseif Combat.PlaceCFrame then
-                    Combat:Return()
-                end
-                RunService.Heartbeat:Wait()
-            else
-                Combat:Depart()
-
-                if mode == "aura" then
-                    local staysClose = Combat:IsInReach(target.Root)
-                    Combat:Fight(target, staysClose)
-                else
-                    if target.Wait > HUNT.DrawNearSeconds then
-                        Combat:Hover(Combat:HoverPlace(target.Root))
-                        lockCameraToSavedPosition()
-                        RunService.Heartbeat:Wait()
-                    else
-                        Combat:Fight(target, false)
-                    end
-                end
-            end
+        if playerDropdown.Set then
+            playerDropdown:Set(label)
         end
     end)
 end
 
-local function setModeSwitch(mode, enabled)
-    if switchingModes then return end
-    switchingModes = true
-    if enabled then
-        if mode ~= "killAll" and killAllSwitch then pcall(function() killAllSwitch:Set(false) end) end
-        if mode ~= "killList" and killListSwitch then pcall(function() killListSwitch:Set(false) end) end
-        if mode ~= "aura" and auraSwitch then pcall(function() auraSwitch:Set(false) end) end
-        startCombat(mode)
-    elseif Combat.ActiveMode == mode then
-        stopCombat(true)
-    end
-    switchingModes = false
+local function getTargetPlayer()
+    if not selectedUserId then return nil end
+    return Players:GetPlayerByUserId(selectedUserId)
 end
-
--- UI Controls
-killAllSwitch = tab:AddSwitch("Auto Kill All", function(v) setModeSwitch("killAll", v) end)
-killAllSwitch:Set(false)
-
-auraSwitch = tab:AddSwitch("Kill Aura", function(v) setModeSwitch("aura", v) end)
-auraSwitch:Set(false)
-
-local showRingSwitch = tab:AddSwitch("Show Ring", function(v)
-    Combat.ShowRing = v
-    Combat:RefreshRing()
-end)
-showRingSwitch:Set(true)
-
-local skipProtectedSwitch = tab:AddSwitch("Skip Spawn Protection", function(v) Combat.SkipProtected = v end)
-skipProtectedSwitch:Set(true)
-
-local spyDropdown = tab:AddDropdown("Spy Player", function(selected)
-    spySelectedLabel = selected
-    local plr = resolvePlayerFromSelection(selected)
-    spyTargetUserId = plr and plr.UserId or nil
-    if spyEnabled then setSpyEnabled(true) end
-end)
-spySwitch = tab:AddSwitch("Spy Target", function(v) setSpyEnabled(v) end)
-spySwitch:Set(false)
-
-local killStatusLabel = tab:AddLabel("Kill List (0): None")
-local function refreshKillLabel()
-    local names = {}
-    for userId, on in pairs(Combat.KillList) do
-        if on then
-            local plr = Players:GetPlayerByUserId(userId)
-            table.insert(names, plr and plr.Name or userIdToName[userId] or tostring(userId))
-        end
-    end
-    table.sort(names)
-    local text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
-    setLabelText(killStatusLabel, text)
-end
-
-local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(selected)
-    local plr = resolvePlayerFromSelection(selected)
-    if plr then
-        selectedAddKillUserId = plr.UserId
-        Combat.KillList[plr.UserId] = true
-        refreshKillLabel()
-    end
-end)
-local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", function(selected)
-    local plr = resolvePlayerFromSelection(selected)
-    if plr then
-        selectedRemoveKillUserId = plr.UserId
-        Combat.KillList[plr.UserId] = nil
-        refreshKillLabel()
-    end
-end)
-tab:AddButton("Clear Kill List", function()
-    Combat.KillList = {}
-    refreshKillLabel()
-end)
-killListSwitch = tab:AddSwitch("Start Kill List", function(v) setModeSwitch("killList", v) end)
-killListSwitch:Set(false)
-
-local whitelistStatusLabel = tab:AddLabel("Whitelist (0): None")
-local function refreshWhitelistLabel()
-    local names = {}
-    for userId, on in pairs(Combat.Whitelist) do
-        if on then
-            local plr = Players:GetPlayerByUserId(userId)
-            table.insert(names, plr and plr.Name or userIdToName[userId] or tostring(userId))
-        end
-    end
-    table.sort(names)
-    local text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
-    setLabelText(whitelistStatusLabel, text)
-end
-
-local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(selected)
-    local plr = resolvePlayerFromSelection(selected)
-    if plr then
-        selectedAddWhitelistUserId = plr.UserId
-        Combat.Whitelist[plr.UserId] = true
-        refreshWhitelistLabel()
-    end
-end)
-local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", function(selected)
-    local plr = resolvePlayerFromSelection(selected)
-    if plr then
-        selectedRemoveWhitelistUserId = plr.UserId
-        Combat.Whitelist[plr.UserId] = nil
-        refreshWhitelistLabel()
-    end
-end)
-tab:AddButton("Clear Whitelist", function()
-    Combat.Whitelist = {}
-    refreshWhitelistLabel()
-end)
-
-local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end)
-friendsSwitch:Set(false)
-
-local dropdownBindings = {
-    { dropdown = spyDropdown, getPreferred = function() return spyTargetUserId end },
-    { dropdown = addKillDropdown, getPreferred = function() return selectedAddKillUserId end },
-    { dropdown = removeKillDropdown, getPreferred = function() return selectedRemoveKillUserId end },
-    { dropdown = addWhitelistDropdown, getPreferred = function() return selectedAddWhitelistUserId end },
-    { dropdown = removeWhitelistDropdown, getPreferred = function() return selectedRemoveWhitelistUserId end },
-}
 
 local function refreshPlayers(preferredUserId)
-    refreshGeneration += 1
-    local gen = refreshGeneration
-
     local list = {}
-    local nextMap = {}
-    local idToLabel = {}
+    labelToUserId = {}
     local preferredLabel = nil
 
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then
-            local label = formatPlayerLabel(plr)
-            table.insert(list, label)
-            nextMap[label] = plr.UserId
-            idToLabel[plr.UserId] = label
-            userIdToName[plr.UserId] = plr.Name
-
-            if preferredUserId and plr.UserId == preferredUserId then
-                preferredLabel = label
-            end
-
-            if Combat.Friends[plr] == nil then
-                task.spawn(function()
-                    local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, plr.UserId)
-                    if ok and gen == refreshGeneration and plr.Parent then
-                        Combat.Friends[plr] = isFriend
-                    end
-                end)
-            end
+        local label = formatPlayerLabel(plr)
+        table.insert(list, label)
+        labelToUserId[label] = plr.UserId
+        if preferredUserId and plr.UserId == preferredUserId then
+            preferredLabel = label
         end
     end
 
-    labelToUserId = nextMap
     table.sort(list)
+    safeRefreshDropdown(list)
 
-    for _, binding in ipairs(dropdownBindings) do
-        local prefId = binding.getPreferred()
-        local prefLabel = prefId and idToLabel[prefId] or nil
-        syncDropdown(binding.dropdown, list, prefLabel)
-    end
-
-    if preferredLabel and spyTargetUserId == preferredUserId then
-        spySelectedLabel = preferredLabel
-        syncDropdown(spyDropdown, list, preferredLabel)
+    if preferredLabel then
+        selectedUserId = preferredUserId
+        selectedLabel = preferredLabel
+        safeSetDropdown(preferredLabel)
     end
 end
 
-disconnectAll(playerConnections)
+playerDropdown = tab:AddDropdown("Select Player", function(selected)
+    selectedLabel = selected
+    selectedUserId = labelToUserId[selected]
+    print("Selected:", selected, "UserId:", selectedUserId)
+end)
+
+local targetSwitch = tab:AddSwitch("Target Selected Player", function(state)
+    isTargetActive = state
+    print("Target switch:", state)
+end)
+
+task.spawn(function()
+    while true do
+        if isTargetActive then
+            local target = getTargetPlayer()
+            if target and target.Character and target.Character:FindFirstChild("HumanoidRootPart") then
+                -- Target logic mo dito
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
 refreshPlayers()
 
-table.insert(playerConnections, Players.PlayerAdded:Connect(function()
+Players.PlayerAdded:Connect(function(plr)
     task.wait(0.2)
-    refreshPlayers(spyTargetUserId)
-end))
+    refreshPlayers(selectedUserId)
+end)
 
-table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
-    Combat.KillList[plr.UserId] = nil
-    Combat.Whitelist[plr.UserId] = nil
-    Combat.Friends[plr] = nil
-
-    if selectedAddKillUserId == plr.UserId then selectedAddKillUserId = nil end
-    if selectedRemoveKillUserId == plr.UserId then selectedRemoveKillUserId = nil end
-    if selectedAddWhitelistUserId == plr.UserId then selectedAddWhitelistUserId = nil end
-    if selectedRemoveWhitelistUserId == plr.UserId then selectedRemoveWhitelistUserId = nil end
-
-    if spyTargetUserId == plr.UserId then
-        spyTargetUserId = nil
-        spySelectedLabel = nil
-        if spyEnabled then
-            setSpyEnabled(false)
-        end
-    end
-
-    refreshKillLabel()
-    refreshWhitelistLabel()
-
+Players.PlayerRemoving:Connect(function()
     task.wait(0.2)
-    refreshPlayers(spyTargetUserId)
-end))
+    refreshPlayers(selectedUserId)
+end)
