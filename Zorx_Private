@@ -2028,6 +2028,7 @@ local PEACEFUL_MAPS = {
 local Combat = {
     Whitelist = {}, -- [userId] = true
     KillList = {},  -- [userId] = true
+    PlayerNames = {}, -- [userId] = username (para sa display sa labels)
     Friends = setmetatable({}, { __mode = "k" }),
     Radius = 50,
     ProtectFriends = false,
@@ -2049,14 +2050,15 @@ local playerConnections = {}
 local spyConnections = {}
 local combatRunning = false
 local switchingModes = false
+local combatSession = 0
 
 local spyTargetUserId = nil
-local spySelectedLabel = nil
+local spyTargetLabel = nil
 local spyEnabled = false
 local spySwitch, killAllSwitch, killListSwitch, auraSwitch
 
 local labelToUserId = {}
-local userIdToName = {}
+local dropdownState = {} -- [dropdown] = { selectedUserId = nil, selectedLabel = nil }
 
 local function disconnectAll(list)
     for i = #list, 1, -1 do
@@ -2072,24 +2074,31 @@ local function formatPlayerLabel(plr)
     return string.format("%s (@%s)", plr.DisplayName, plr.Name)
 end
 
-local function resolveUserId(selection)
+local function resolvePlayerUserId(selection)
     if not selection then return nil end
-    if type(selection) == "number" then return selection end
+    if type(selection) == "number" then
+        return selection
+    end
     if labelToUserId[selection] then
         return labelToUserId[selection]
     end
-
     local atUser = tostring(selection):match("@([%w_]+)")
-    local lookupName = atUser or tostring(selection)
+    if atUser then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr.Name == atUser then
+                return plr.UserId
+            end
+        end
+    end
     for _, plr in ipairs(Players:GetPlayers()) do
-        if plr.Name == lookupName or plr.DisplayName == selection then
+        if plr ~= LocalPlayer and (plr.Name == selection or plr.DisplayName == selection) then
             return plr.UserId
         end
     end
     return nil
 end
 
-local function getPlayerByUserIdSafe(userId)
+local function getPlayerByUserId(userId)
     if not userId then return nil end
     return Players:GetPlayerByUserId(userId)
 end
@@ -2153,7 +2162,7 @@ end
 
 local function applySpySubject()
     if not spyEnabled or not spyTargetUserId or spyTargetUserId == LocalPlayer.UserId then return end
-    local target = getPlayerByUserIdSafe(spyTargetUserId)
+    local target = getPlayerByUserId(spyTargetUserId)
     local _, humanoid, root = getCharacterParts(target)
     local subject = humanoid or root
     local cam = workspace.CurrentCamera
@@ -2179,7 +2188,7 @@ local function setSpyEnabled(enabled)
 
     applySpySubject()
 
-    local target = getPlayerByUserIdSafe(spyTargetUserId)
+    local target = spyTargetUserId and getPlayerByUserId(spyTargetUserId)
     if target and target ~= LocalPlayer then
         table.insert(spyConnections, target.CharacterAdded:Connect(function(char)
             char:WaitForChild("Humanoid", 5)
@@ -2207,7 +2216,7 @@ end
 function Combat:UpdateRing()
     if not self.Ring then return end
     local _, humanoid, myRoot = getMyCharacterParts()
-    local isShown = humanoid ~= nil and myRoot ~= nil
+    local isShown = self.ActiveMode == "aura" and humanoid ~= nil and myRoot ~= nil
     self.Ring.Visible = isShown
     if not isShown then return end
 
@@ -2449,12 +2458,12 @@ function Combat:Return()
     end
 end
 
-function Combat:Fight(target, staysClose)
+function Combat:Fight(target, staysClose, sessionId)
     self:RememberTool()
     self.Target = target
     local punchAt = 0
 
-    while self.ActiveMode ~= nil and self:IsFightable(target) do
+    while combatSession == sessionId and self.ActiveMode ~= nil and self:IsFightable(target) do
         local now = os.clock()
 
         if not staysClose then
@@ -2476,10 +2485,13 @@ function Combat:Fight(target, staysClose)
     if target.Humanoid and target.Humanoid.Health <= 0 then
         self.KilledAt = os.clock()
     end
-    self.Target = nil
+    if combatSession == sessionId then
+        self.Target = nil
+    end
 end
 
 local function stopCombat(shouldReturn)
+    combatSession += 1
     Combat.ActiveMode = nil
     Combat.Target = nil
     combatRunning = false
@@ -2500,6 +2512,9 @@ end
 
 local function startCombat(mode)
     stopCombat(false)
+    combatSession += 1
+    local sessionId = combatSession
+
     Combat.ActiveMode = mode
     combatRunning = true
     Combat:RefreshRing()
@@ -2511,7 +2526,7 @@ local function startCombat(mode)
     end
 
     task.spawn(function()
-        while combatRunning and Combat.ActiveMode == mode do
+        while combatRunning and combatSession == sessionId and Combat.ActiveMode == mode do
             local target = Combat:PickTarget()
 
             if not target then
@@ -2530,14 +2545,14 @@ local function startCombat(mode)
 
                 if mode == "aura" then
                     local staysClose = Combat:IsInReach(target.Root)
-                    Combat:Fight(target, staysClose)
+                    Combat:Fight(target, staysClose, sessionId)
                 else
                     if target.Wait > HUNT.DrawNearSeconds then
                         Combat:Hover(Combat:HoverPlace(target.Root))
                         lockCameraToSavedPosition()
                         RunService.Heartbeat:Wait()
                     else
-                        Combat:Fight(target, false)
+                        Combat:Fight(target, false, sessionId)
                     end
                 end
             end
@@ -2559,6 +2574,36 @@ local function setModeSwitch(mode, enabled)
     switchingModes = false
 end
 
+-- Helper para sa dropdown na naka-UserId tracking
+local function createPlayerDropdown(title, onSelectUserId)
+    local dd
+    dd = tab:AddDropdown(title, function(selected)
+        local userId = labelToUserId[selected] or resolvePlayerUserId(selected)
+        dropdownState[dd] = {
+            selectedUserId = userId,
+            selectedLabel = selected,
+        }
+        if onSelectUserId then
+            onSelectUserId(userId, selected)
+        end
+    end)
+    dropdownState[dd] = { selectedUserId = nil, selectedLabel = nil }
+    return dd
+end
+
+local function formatListFromMap(map)
+    local entries = {}
+    for userId, on in pairs(map) do
+        if on then
+            local plr = getPlayerByUserId(userId)
+            local name = (plr and plr.Name) or Combat.PlayerNames[userId] or tostring(userId)
+            table.insert(entries, name)
+        end
+    end
+    table.sort(entries)
+    return entries
+end
+
 -- UI Controls
 killAllSwitch = tab:AddSwitch("Auto Kill All", function(v) setModeSwitch("killAll", v) end)
 killAllSwitch:Set(false)
@@ -2575,76 +2620,72 @@ showRingSwitch:Set(true)
 local skipProtectedSwitch = tab:AddSwitch("Skip Spawn Protection", function(v) Combat.SkipProtected = v end)
 skipProtectedSwitch:Set(true)
 
-local spyDropdown = tab:AddDropdown("Spy Player", function(selected)
-    spySelectedLabel = selected
-    local userId = resolveUserId(selected)
-    spyTargetUserId = (userId and userId ~= LocalPlayer.UserId) and userId or nil
-    if spyEnabled then
-        setSpyEnabled(true)
+local spyDropdown = createPlayerDropdown("Spy Player", function(userId, selected)
+    if userId and userId ~= LocalPlayer.UserId then
+        spyTargetUserId = userId
+        spyTargetLabel = selected
+    else
+        spyTargetUserId = nil
+        spyTargetLabel = nil
     end
+    if spyEnabled then setSpyEnabled(true) end
 end)
+
 spySwitch = tab:AddSwitch("Spy Target", function(v) setSpyEnabled(v) end)
 spySwitch:Set(false)
 
 local killStatusLabel = tab:AddLabel("Kill List (0): None")
 local function refreshKillLabel()
-    local names = {}
-    for userId, on in pairs(Combat.KillList) do
-        if on then
-            local plr = getPlayerByUserIdSafe(userId)
-            table.insert(names, plr and plr.Name or userIdToName[userId] or tostring(userId))
-        end
-    end
-    table.sort(names)
+    local names = formatListFromMap(Combat.KillList)
     killStatusLabel.Text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
 end
 
-local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(selected)
-    local userId = resolveUserId(selected)
+local addKillDropdown = createPlayerDropdown("Add Player to Kill List", function(userId)
     if userId and userId ~= LocalPlayer.UserId then
         Combat.KillList[userId] = true
         refreshKillLabel()
     end
 end)
-local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", function(selected)
-    local userId = resolveUserId(selected)
+
+local removeKillDropdown = createPlayerDropdown("Remove Player from Kill List", function(userId)
     if userId then
         Combat.KillList[userId] = nil
         refreshKillLabel()
     end
 end)
-tab:AddButton("Clear Kill List", function() table.clear(Combat.KillList); refreshKillLabel() end)
+
+tab:AddButton("Clear Kill List", function()
+    table.clear(Combat.KillList)
+    refreshKillLabel()
+end)
+
 killListSwitch = tab:AddSwitch("Start Kill List", function(v) setModeSwitch("killList", v) end)
 killListSwitch:Set(false)
 
 local whitelistStatusLabel = tab:AddLabel("Whitelist (0): None")
 local function refreshWhitelistLabel()
-    local names = {}
-    for userId, on in pairs(Combat.Whitelist) do
-        if on then
-            local plr = getPlayerByUserIdSafe(userId)
-            table.insert(names, plr and plr.Name or userIdToName[userId] or tostring(userId))
-        end
-    end
-    table.sort(names)
+    local names = formatListFromMap(Combat.Whitelist)
     whitelistStatusLabel.Text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
 end
 
-local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(selected)
-    local userId = resolveUserId(selected)
+local addWhitelistDropdown = createPlayerDropdown("Add Whitelist Player", function(userId)
     if userId and userId ~= LocalPlayer.UserId then
         Combat.Whitelist[userId] = true
         refreshWhitelistLabel()
     end
 end)
-local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", function(selected)
-    local userId = resolveUserId(selected)
+
+local removeWhitelistDropdown = createPlayerDropdown("Remove Whitelist Player", function(userId)
     if userId then
         Combat.Whitelist[userId] = nil
         refreshWhitelistLabel()
     end
 end)
-tab:AddButton("Clear Whitelist", function() table.clear(Combat.Whitelist); refreshWhitelistLabel() end)
+
+tab:AddButton("Clear Whitelist", function()
+    table.clear(Combat.Whitelist)
+    refreshWhitelistLabel()
+end)
 
 local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end)
 friendsSwitch:Set(false)
@@ -2657,26 +2698,23 @@ local allDropdowns = {
     removeWhitelistDropdown,
 }
 
-local function refreshPlayers(preferredUserId)
+local function refreshPlayers(preferredSpyUserId)
     local list = {}
     table.clear(labelToUserId)
-    local preferredLabel = nil
+    local userIdToLabel = {}
 
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
             local label = formatPlayerLabel(plr)
             table.insert(list, label)
             labelToUserId[label] = plr.UserId
-            userIdToName[plr.UserId] = plr.Name
-
-            if preferredUserId and plr.UserId == preferredUserId then
-                preferredLabel = label
-            end
+            userIdToLabel[plr.UserId] = label
+            Combat.PlayerNames[plr.UserId] = plr.Name
 
             if Combat.Friends[plr] == nil then
                 task.spawn(function()
                     local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, plr.UserId)
-                    if ok then
+                    if ok and plr.Parent == Players then
                         Combat.Friends[plr] = isFriend
                     end
                 end)
@@ -2690,13 +2728,26 @@ local function refreshPlayers(preferredUserId)
         pcall(function()
             dd:Refresh(list)
         end)
+
+        local state = dropdownState[dd]
+        local targetUid = (dd == spyDropdown and preferredSpyUserId) or (state and state.selectedUserId)
+        local preferredLabel = targetUid and userIdToLabel[targetUid] or nil
+
+        if preferredLabel and dd.Set then
+            state.selectedUserId = targetUid
+            state.selectedLabel = preferredLabel
+            pcall(function()
+                dd:Set(preferredLabel)
+            end)
+        end
     end
 
-    if preferredLabel and spyDropdown.Set then
-        spySelectedLabel = preferredLabel
-        pcall(function()
-            spyDropdown:Set(preferredLabel)
-        end)
+    if preferredSpyUserId and userIdToLabel[preferredSpyUserId] then
+        spyTargetUserId = preferredSpyUserId
+        spyTargetLabel = userIdToLabel[preferredSpyUserId]
+        if spyEnabled then
+            setSpyEnabled(true)
+        end
     end
 end
 
@@ -2704,26 +2755,21 @@ refreshPlayers()
 
 table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr)
     task.wait(0.1)
-    userIdToName[plr.UserId] = plr.Name
-
+    Combat.PlayerNames[plr.UserId] = plr.Name
     if spyTargetUserId and plr.UserId == spyTargetUserId then
         refreshPlayers(plr.UserId)
-        if spyEnabled then
-            setSpyEnabled(true)
-        end
     else
         refreshPlayers(spyTargetUserId)
     end
-
-    refreshKillLabel()
-    refreshWhitelistLabel()
 end))
 
 table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
     Combat.Friends[plr] = nil
-    -- Pinapanatili ang KillList, Whitelist, at spyTargetUserId para naka-abang pag rejoin
-    task.wait(0.1)
-    refreshPlayers(spyTargetUserId)
+
+    -- Pinapanatili ang KillList, Whitelist, spyTargetUserId, at spyEnabled para naka-abang pag rejoin
     refreshKillLabel()
     refreshWhitelistLabel()
+
+    task.wait(0.1)
+    refreshPlayers(spyTargetUserId)
 end))
