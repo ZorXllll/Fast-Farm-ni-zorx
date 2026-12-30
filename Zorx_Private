@@ -1,9 +1,17 @@
 local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/ZorXllll/Zorx-UI-Library-V2/refs/heads/main/ZorX-Private"))()
 
 local Players = game:GetService("Players")
-local localPlayer = Players.LocalPlayer
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local CoreGui = game:GetService("CoreGui")
+local StarterGui = game:GetService("StarterGui")
+local Workspace = game:GetService("Workspace")
 
-local window = library:AddWindow("ZorX-Private Fast Farm | Welcome, " .. localPlayer.DisplayName, {
+local LocalPlayer = Players.LocalPlayer
+
+local window = library:AddWindow("ZorX-Private Fast Farm | Welcome, " .. LocalPlayer.DisplayName, {
     title_bar = {Color3.fromRGB(180, 20, 45), Color3.fromRGB(45, 5, 12), Color3.fromRGB(15, 0, 5)},
     title_bar_transparency = 0.2,
     background = {Color3.fromRGB(35, 8, 14), Color3.fromRGB(12, 2, 5), Color3.fromRGB(95, 12, 28)},
@@ -24,2721 +32,1415 @@ library:AddFloatingButton({
     draggable  = true,
 })
 
-local Tab = window:AddTab("Main")
-
-local Remote = game:GetService("ReplicatedStorage"):WaitForChild("rEvents"):WaitForChild("changeSpeedSizeRemote")
-
-local function setSize(value)
-	local num = tonumber(value)
-	if not num then
-		return
-	end
-
-	local args = {
-		[1] = "changeSize",
-		[2] = num,
-	}
-
-	Remote:InvokeServer(unpack(args))
-end
-
-Tab:AddTextBox("Set Size", function(text)
-	setSize(text)
-end, {
-	["clear"] = false,
-})
-
-Tab:AddButton("Set Size (2)", function()
-	setSize(2)
-end)
-
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-
--- This is the only thing that makes Auto Lift work
-LocalPlayer:SetAttribute("AutoLiftEnabled", true) -- ON
-LocalPlayer:SetAttribute("AutoLiftEnabled", false) -- OFF
-
-Tab:AddSwitch("Free Auto Lift", function(state)
-    LocalPlayer:SetAttribute("AutoLiftEnabled", state)
-end)
-
-local Players = game:GetService("Players")
-local VirtualUser = game:GetService("VirtualUser")
-local CoreGui = game:GetService("CoreGui")
-local RunService = game:GetService("RunService")
-
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
-local AntiAFKConnection = nil
-local AFKTimerThread = nil
-local RainbowThread = nil
-
--- 1. Create Standalone ScreenGui Overlay
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "Elerium_AFKOverlay"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
--- Protect GUI from detection if supported by executor
-pcall(function()
-    if syn and syn.protect_gui then
-        syn.protect_gui(ScreenGui)
-    elseif gethui then
-        ScreenGui.Parent = gethui()
+local function waitUntil(seconds, condition)
+    local deadline = os.clock() + seconds
+    while not condition() do
+        if os.clock() >= deadline then
+            return false
+        end
+        task.wait()
     end
-end)
-
-if not ScreenGui.Parent then
-    ScreenGui.Parent = CoreGui
+    return true
 end
 
--- 2. Build the Timer Frame Layout (Fixed Position & Fully Transparent)
-local MainFrame = Instance.new("Frame")
-MainFrame.Name = "MainFrame"
-MainFrame.Size = UDim2.new(0, 500, 0, 80)
-MainFrame.Position = UDim2.new(0.5, -250, 0.00, 0)
-MainFrame.BackgroundTransparency = 1
-MainFrame.BorderSizePixel = 0
-MainFrame.Active = false 
-MainFrame.Draggable = false 
-MainFrame.Visible = false 
-MainFrame.Parent = ScreenGui
+local function splitWords(name)
+    return (name:gsub("(%l)(%u)", "%1 %2"))
+end
 
--- Rainbow Text Label (ANTI AFK Text)
-local TextLabel = Instance.new("TextLabel")
-TextLabel.Size = UDim2.new(1, 0, 1, 0)
-TextLabel.BackgroundTransparency = 1
-TextLabel.Text = "ANTI AFK: 00:00:00"
-TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-TextLabel.Font = Enum.Font.GothamBold
-TextLabel.TextSize = 25 
-TextLabel.TextXAlignment = Enum.TextXAlignment.Center
-TextLabel.TextYAlignment = Enum.TextYAlignment.Center
-TextLabel.Parent = MainFrame
+local function formatCommaNumber(n)
+    local formatted = tostring(math.floor(tonumber(n) or 0))
+    local k
+    repeat
+        formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", "%1,%2")
+    until k == 0
+    return formatted
+end
 
--- 3. Add to your Elerium Tab
-local AntiAFKSwitch = Tab:AddSwitch("Anti-AFK ☕", function(bool)
-    if bool then
-        -- Make the ScreenGui container visible
-        MainFrame.Visible = true
-        
-        -- Start Anti-AFK connection
-        if not AntiAFKConnection then
-            AntiAFKConnection = player.Idled:Connect(function()
-                VirtualUser:CaptureController()
-                VirtualUser:ClickButton2(Vector2.new())
+local SUFFIXES = {"", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"}
+local function formatShortNumber(num)
+    num = tonumber(num) or 0
+    if num >= 1e18 then return string.format("%.2fQi", num / 1e18) end
+    if num >= 1e15 then return string.format("%.2fQa", num / 1e15) end
+    if num < 1000 then return tostring(math.floor(num)) end
+    local idx = 1
+    while num >= 1000 and idx < #SUFFIXES do
+        num /= 1000
+        idx += 1
+    end
+    return string.format("%.2f%s", num, SUFFIXES[idx])
+end
+
+local function formatHMS(seconds)
+    local s = math.max(0, math.floor(tonumber(seconds) or 0))
+    return string.format("%02d:%02d:%02d", math.floor(s / 3600), math.floor((s % 3600) / 60), s % 60)
+end
+
+-- ==========================================
+-- MAIN TAB
+-- ==========================================
+do
+    local Tab = window:AddTab("Main")
+    local Events = ReplicatedStorage:WaitForChild("rEvents")
+
+    local function setSize(value)
+        local num = tonumber(value)
+        if not num then return end
+        local remote = Events:FindFirstChild("changeSpeedSizeRemote")
+        if remote then
+            pcall(function()
+                remote:InvokeServer("changeSize", num)
             end)
         end
-        
-        -- Start clock thread
-        if not AFKTimerThread then
-            AFKTimerThread = task.spawn(function()
-                local startTime = os.time()
-                while true do
-                    local elapsed = os.time() - startTime
-                    local hours = math.floor(elapsed / 3600)
-                    local minutes = math.floor((elapsed % 3600) / 60)
-                    local seconds = elapsed % 60
-                    
-                    TextLabel.Text = string.format("ANTI AFK: %02d:%02d:%02d", hours, minutes, seconds)
-                    task.wait(1)
-                end
-            end)
-        end
+    end
 
-        -- Start Rainbow Text dynamic loop thread
-        if not RainbowThread then
-            RainbowThread = task.spawn(function()
-                local hue = 0
-                while true do
-                    TextLabel.TextColor3 = Color3.fromHSV(hue, 1, 1)
-                    hue = hue + 0.01
-                    if hue >= 1 then
-                        hue = 0
+    Tab:AddTextBox("Set Size", setSize, { ["clear"] = false })
+    Tab:AddButton("Set Size (2)", function() setSize(2) end)
+
+    LocalPlayer:SetAttribute("AutoLiftEnabled", false)
+    Tab:AddSwitch("Free Auto Lift", function(state)
+        LocalPlayer:SetAttribute("AutoLiftEnabled", state)
+    end)
+
+    -- Anti-AFK Overlay
+    local AntiAFKConnection, AFKTimerThread, RainbowThread
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "Elerium_AFKOverlay"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+    pcall(function()
+        if syn and syn.protect_gui then
+            syn.protect_gui(ScreenGui)
+        elseif gethui then
+            ScreenGui.Parent = gethui()
+        end
+    end)
+    if not ScreenGui.Parent then
+        ScreenGui.Parent = CoreGui
+    end
+
+    local MainFrame = Instance.new("Frame")
+    MainFrame.Name = "MainFrame"
+    MainFrame.Size = UDim2.new(0, 500, 0, 80)
+    MainFrame.Position = UDim2.new(0.5, -250, 0, 0)
+    MainFrame.BackgroundTransparency = 1
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Active = false
+    MainFrame.Draggable = false
+    MainFrame.Visible = false
+    MainFrame.Parent = ScreenGui
+
+    local TextLabel = Instance.new("TextLabel")
+    TextLabel.Size = UDim2.new(1, 0, 1, 0)
+    TextLabel.BackgroundTransparency = 1
+    TextLabel.Text = "ANTI AFK: 00:00:00"
+    TextLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    TextLabel.Font = Enum.Font.GothamBold
+    TextLabel.TextSize = 25
+    TextLabel.Parent = MainFrame
+
+    local AntiAFKSwitch = Tab:AddSwitch("Anti-AFK ☕", function(bool)
+        if bool then
+            MainFrame.Visible = true
+            if not AntiAFKConnection then
+                AntiAFKConnection = LocalPlayer.Idled:Connect(function()
+                    VirtualUser:CaptureController()
+                    VirtualUser:ClickButton2(Vector2.new())
+                end)
+            end
+            if not AFKTimerThread then
+                AFKTimerThread = task.spawn(function()
+                    local t0 = os.time()
+                    while true do
+                        TextLabel.Text = "ANTI AFK: " .. formatHMS(os.time() - t0)
+                        task.wait(1)
                     end
-                    task.wait(0.03)
+                end)
+            end
+            if not RainbowThread then
+                RainbowThread = task.spawn(function()
+                    local hue = 0
+                    while true do
+                        TextLabel.TextColor3 = Color3.fromHSV(hue, 1, 1)
+                        hue = (hue + 0.01) % 1
+                        task.wait(0.03)
+                    end
+                end)
+            end
+        else
+            MainFrame.Visible = false
+            if AntiAFKConnection then AntiAFKConnection:Disconnect(); AntiAFKConnection = nil end
+            if AFKTimerThread then task.cancel(AFKTimerThread); AFKTimerThread = nil end
+            if RainbowThread then task.cancel(RainbowThread); RainbowThread = nil end
+        end
+    end)
+    AntiAFKSwitch:Set(true)
+
+    -- Anti Lag
+    Tab:AddButton("Anti Lag", function()
+        for _, v in ipairs(game:GetDescendants()) do
+            if v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
+                v.Enabled = false
+            elseif v:IsA("Decal") or v:IsA("Texture") then
+                v.Transparency = 1
+            elseif v:IsA("BasePart") and not v:IsA("MeshPart") then
+                v.Material = Enum.Material.SmoothPlastic
+                local p = v.Parent
+                if not (p and (p:FindFirstChild("Humanoid") or (p.Parent and p.Parent:FindFirstChild("Humanoid")))) then
+                    v.Reflectance = 0
                 end
+            end
+        end
+
+        local lighting = game:GetService("Lighting")
+        lighting.GlobalShadows = false
+        lighting.FogEnd = 9e9
+        lighting.Brightness = 0
+        pcall(function() settings().Rendering.QualityLevel = 1 end)
+
+        for _, v in ipairs(lighting:GetChildren()) do
+            if v:IsA("BlurEffect") or v:IsA("SunRaysEffect") or v:IsA("ColorCorrectionEffect") or v:IsA("BloomEffect") or v:IsA("DepthOfFieldEffect") then
+                v.Enabled = false
+            end
+        end
+    end)
+
+    -- Lock Position
+    Tab:AddSwitch("Lock Position", function(value)
+        if value then
+            local char = LocalPlayer.Character
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if not root then return end
+            local currentPos = root.CFrame
+            getgenv().posLock = RunService.Heartbeat:Connect(function()
+                local c = LocalPlayer.Character
+                local r = c and c:FindFirstChild("HumanoidRootPart")
+                if r then r.CFrame = currentPos end
             end)
-        end
-    else
-        -- Hide the ScreenGui container completely
-        MainFrame.Visible = false
-        
-        -- Stop everything safely
-        if AntiAFKConnection then
-            AntiAFKConnection:Disconnect()
-            AntiAFKConnection = nil
-        end
-        
-        if AFKTimerThread then
-            task.cancel(AFKTimerThread)
-            AFKTimerThread = nil
-        end
-
-        if RainbowThread then
-            task.cancel(RainbowThread)
-            RainbowThread = nil
-        end
-    end
-end)
-
--- Visually toggle Elerium switch checkmark to ON immediately upon loading script
-AntiAFKSwitch:Set(true)
-
--- 🚀 Anti Lag
-Tab:AddButton("Anti Lag", function()
-    for _, v in pairs(game:GetDescendants()) do
-        if v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
-            v.Enabled = false
-        end
-    end
-
-    local lighting = game:GetService("Lighting")
-    lighting.GlobalShadows = false
-    lighting.FogEnd = 9e9
-    lighting.Brightness = 0
-
-    settings().Rendering.QualityLevel = 1
-
-    for _, v in pairs(game:GetDescendants()) do
-        if v:IsA("Decal") or v:IsA("Texture") then
-            v.Transparency = 1
-        elseif v:IsA("BasePart") and not v:IsA("MeshPart") then
-            v.Material = Enum.Material.SmoothPlastic
-            if v.Parent and (v.Parent:FindFirstChild("Humanoid") or v.Parent.Parent:FindFirstChild("Humanoid")) then
-            else
-                v.Reflectance = 0
-            end
-        end
-    end
-
-    for _, v in pairs(lighting:GetChildren()) do
-        if v:IsA("BlurEffect") or v:IsA("SunRaysEffect") or v:IsA("ColorCorrectionEffect") or v:IsA("BloomEffect") or v:IsA("DepthOfFieldEffect") then
-            v.Enabled = false
-        end
-    end
-end)
-
-Tab:AddSwitch("Lock Position", function(Value)
-    if Value then
-        local currentPos = game.Players.LocalPlayer.Character.HumanoidRootPart.CFrame
-        getgenv().posLock = game:GetService("RunService").Heartbeat:Connect(function()
-            if game.Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
-                game.Players.LocalPlayer.Character.HumanoidRootPart.CFrame = currentPos
-            end
-        end)
-    else
-        if getgenv().posLock then
+        elseif getgenv().posLock then
             getgenv().posLock:Disconnect()
             getgenv().posLock = nil
         end
-    end
-end)
+    end)
 
-local HidePetsSwitch = Tab:AddSwitch("Hide Pets", function(state)
-    local showPetsEvent = game:GetService("ReplicatedStorage")
-        :WaitForChild("rEvents")
-        :WaitForChild("showPetsEvent")
-
-    pcall(function()
-        if state then
-            showPetsEvent:FireServer("hidePets")
-        else
-            showPetsEvent:FireServer("showPets")
+    -- Hide Pets & Popups
+    local HidePetsSwitch = Tab:AddSwitch("Hide Pets", function(state)
+        local ev = Events:FindFirstChild("showPetsEvent")
+        if ev then
+            pcall(function() ev:FireServer(state and "hidePets" or "showPets") end)
         end
     end)
-end)
+    HidePetsSwitch:Set(true)
 
-HidePetsSwitch:Set(true)
-
-local PopupSwitch = Tab:AddSwitch("Show Popups", function(state)
-    local args = {
-        [1] = "showPopupsOption"
-    }
-
-    -- Fires the remote whenever the switch is clicked
-    game:GetService("ReplicatedStorage").rEvents.savePlayerSizeEvent:FireServer(unpack(args))
-end)
-
--- Optional: Set the default visual state of the switch (true or false)
-PopupSwitch:Set(true)
-
-local RedactConfig = {
-    RedactName = false,
-    RedactStats = false,
-}
-
-local NameVisibility = {
-    Character = nil,
-    Connections = {},
-    Guis = {},
-    Watches = {},
-}
-
-local function clearNameVisibility()
-    for _, connection in ipairs(NameVisibility.Connections) do
-        connection:Disconnect()
-        if runtime and runtime.Connections then
-            runtime.Connections[connection] = nil
+    local PopupSwitch = Tab:AddSwitch("Show Popups", function(state)
+        local ev = Events:FindFirstChild("savePlayerSizeEvent")
+        if ev then
+            pcall(function() ev:FireServer("showPopupsOption") end)
         end
-    end
-    table.clear(NameVisibility.Connections)
+    end)
+    PopupSwitch:Set(true)
 
-    for gui, connection in pairs(NameVisibility.Watches) do
-        connection:Disconnect()
-        if runtime and runtime.Connections then
-            runtime.Connections[connection] = nil
+    -- Redact Name / Stats
+    local Redact = { Name = false, Stats = false, Char = nil, Conns = {}, Guis = {}, Watches = {} }
+
+    local function clearNameVisibility()
+        for _, c in ipairs(Redact.Conns) do c:Disconnect() end
+        table.clear(Redact.Conns)
+        for _, c in pairs(Redact.Watches) do c:Disconnect() end
+        table.clear(Redact.Watches)
+        for gui, wasEnabled in pairs(Redact.Guis) do
+            if gui.Parent then gui.Enabled = wasEnabled end
         end
-        NameVisibility.Watches[gui] = nil
+        table.clear(Redact.Guis)
+        Redact.Char = nil
     end
 
-    for gui, wasEnabled in pairs(NameVisibility.Guis) do
-        if gui.Parent then
-            gui.Enabled = wasEnabled
-        end
-    end
-    table.clear(NameVisibility.Guis)
-    NameVisibility.Character = nil
-end
-
-if runtime and runtime.AddCleanup then
-    runtime:AddCleanup(clearNameVisibility)
-end
-
-local function applyNameVisibility()
-    local character = LocalPlayer.Character
-    if NameVisibility.Character ~= character then
-        clearNameVisibility()
-        NameVisibility.Character = character
-
-        if character then
-            local function watchNameGui(gui)
-                if not gui:IsA("BillboardGui") or gui.Name ~= "nameGui" or NameVisibility.Guis[gui] ~= nil then
-                    return
+    local function applyNameVisibility()
+        local char = LocalPlayer.Character
+        if Redact.Char ~= char then
+            clearNameVisibility()
+            Redact.Char = char
+            if char then
+                local function watchGui(gui)
+                    if not gui:IsA("BillboardGui") or gui.Name ~= "nameGui" or Redact.Guis[gui] ~= nil then return end
+                    Redact.Guis[gui] = gui.Enabled
+                    Redact.Watches[gui] = gui:GetPropertyChangedSignal("Enabled"):Connect(function()
+                        if Redact.Name and gui.Enabled then gui.Enabled = false end
+                    end)
+                    if Redact.Name then gui.Enabled = false end
                 end
-                NameVisibility.Guis[gui] = gui.Enabled
-                NameVisibility.Watches[gui] = gui:GetPropertyChangedSignal("Enabled"):Connect(function()
-                    if RedactConfig.RedactName and gui.Enabled then
-                        gui.Enabled = false
-                    end
-                end)
-                if RedactConfig.RedactName then
-                    gui.Enabled = false
-                end
+                table.insert(Redact.Conns, char.DescendantAdded:Connect(watchGui))
+                for _, d in ipairs(char:GetDescendants()) do watchGui(d) end
             end
-
-            table.insert(NameVisibility.Connections, character.DescendantAdded:Connect(watchNameGui))
-            table.insert(NameVisibility.Connections, character.DescendantRemoving:Connect(function(gui)
-                if NameVisibility.Guis[gui] ~= nil then
-                    local connection = NameVisibility.Watches[gui]
-                    if connection then
-                        connection:Disconnect()
-                    end
-                    NameVisibility.Watches[gui] = nil
-                    gui.Enabled = NameVisibility.Guis[gui]
-                    NameVisibility.Guis[gui] = nil
-                end
-            end))
-
-            for _, gui in ipairs(character:GetDescendants()) do
-                watchNameGui(gui)
-            end
+        end
+        for gui, wasEnabled in pairs(Redact.Guis) do
+            if gui.Parent then gui.Enabled = not Redact.Name and wasEnabled end
         end
     end
 
-    for gui, wasEnabled in pairs(NameVisibility.Guis) do
-        if gui.Parent then
-            gui.Enabled = not RedactConfig.RedactName and wasEnabled
-        end
+    local function applyStatsVisibility()
+        pcall(function()
+            LocalPlayer.PlayerGui.gameGui.hudNewMenu.Top.InfoSlots.Visible = not Redact.Stats
+        end)
+        pcall(function()
+            StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, not Redact.Stats)
+        end)
     end
-end
 
-local redactStats = RedactConfig.RedactStats
-
-local function applyStatsVisibility()
-    redactStats = RedactConfig.RedactStats
-    pcall(function()
-        LocalPlayer.PlayerGui.gameGui.hudNewMenu.Top.InfoSlots.Visible = not RedactConfig.RedactStats
+    local redactNameSwitch = Tab:AddSwitch("Redact Name", function(state)
+        Redact.Name = state == true
+        applyNameVisibility()
     end)
-    pcall(function()
-        StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, not RedactConfig.RedactStats)
+    local redactStatsSwitch = Tab:AddSwitch("Redact Stats", function(state)
+        Redact.Stats = state == true
+        applyStatsVisibility()
     end)
-end
-
---// Format Helpers
-function formatNumber(num)
-    if num >= 1e18 then return string.format("%.2fQi", num / 1e18) end
-    if num >= 1e15 then return string.format("%.2fQa", num / 1e15) end
-    if num >= 1e12 then return string.format("%.2fT", num / 1e12) end
-    if num >= 1e9 then return string.format("%.2fB", num / 1e9) end
-    if num >= 1e6 then return string.format("%.2fM", num / 1e6) end
-    if num >= 1e3 then return string.format("%.2fK", num / 1e3) end
-    return string.format("%.0f", num)
-end
-
-local function formatCurrentStat(value)
-    return redactStats and "####" or formatNumber(value)
-end
-
-function formatRate(ratePerSecond)
-    return formatNumber(ratePerSecond) .. "/s | "
-        .. formatNumber(ratePerSecond * 60) .. "/min | "
-        .. formatNumber(ratePerSecond * 3600) .. "/h | "
-        .. formatNumber(ratePerSecond * 86400) .. "/d"
-end
-
---// UI Elements (OtherTab)
-local redactNameSwitch = Tab:AddSwitch("Redact Name", function(state)
-    RedactConfig.RedactName = state == true
-    applyNameVisibility()
-end)
-
-local redactStatsSwitch = Tab:AddSwitch("Redact Stats", function(state)
-    RedactConfig.RedactStats = state == true
-    applyStatsVisibility()
-end)
-
-Tab:AddButton("Reset Redact Config", function()
-    RedactConfig.RedactName = false
-    RedactConfig.RedactStats = false
-    redactNameSwitch:Set(false)
-    redactStatsSwitch:Set(false)
-    applyNameVisibility()
-    applyStatsVisibility()
-end)
-
---// Respawn Sync
-LocalPlayer.CharacterAdded:Connect(function()
-    task.defer(applyNameVisibility)
-end)
-
-local u377 = false
-
-local function u382()
-    pcall(function()
-        local player = game.Players.LocalPlayer
-        local character = player.Character or player.CharacterAdded:Wait()
-        local backpack = player:FindFirstChild('Backpack')
-        
-        local proteinEgg = (character and character:FindFirstChild('Protein Egg')) or (backpack and backpack:FindFirstChild('Protein Egg'))
-        
-        if proteinEgg then
-            local args = {
-                [1] = "proteinEgg",
-                [2] = proteinEgg
-            }
-            player.muscleEvent:FireServer(unpack(args))
-        end
+    Tab:AddButton("Reset Redact Config", function()
+        Redact.Name, Redact.Stats = false, false
+        redactNameSwitch:Set(false)
+        redactStatsSwitch:Set(false)
+        applyNameVisibility()
+        applyStatsVisibility()
     end)
-end
+    LocalPlayer.CharacterAdded:Connect(function() task.defer(applyNameVisibility) end)
 
-task.spawn(function()
-    while true do
-        if u377 then
-            u382()
-            
-            local elapsed = 0
-            while elapsed < 1800 and u377 do
-                task.wait(1)
-                elapsed = elapsed + 1
-            end
-        else
-            task.wait(1)
-        end
-    end
-end)
-
-Tab:AddSwitch("Auto Egg (30 Min)", function(p383)
-    u377 = p383
-end)
-
-local u377 = false
-
-local function u382()
-    pcall(function()
-        local player = game.Players.LocalPlayer
-        local character = player.Character or player.CharacterAdded:Wait()
-        local backpack = player:FindFirstChild('Backpack')
-        
-        local proteinEgg = (character and character:FindFirstChild('Protein Egg')) or (backpack and backpack:FindFirstChild('Protein Egg'))
-        
-        if proteinEgg then
-            local args = {
-                [1] = "proteinEgg",
-                [2] = proteinEgg
-            }
-            player.muscleEvent:FireServer(unpack(args))
-        end
-    end)
-end
-
-task.spawn(function()
-    while true do
-        if u377 then
-            u382() -- Kakain agad pagka-on
-            
-            -- Maghihintay ng 60 mins (3600 seconds) habang naka-check kung naka-on pa
-            local elapsed = 0
-            while elapsed < 3600 and u377 do
-                task.wait(1)
-                elapsed = elapsed + 1
-            end
-        else
-            task.wait(1)
-        end
-    end
-end)
-
-Tab:AddSwitch("Auto Egg (60 Min)", function(p383)
-    u377 = p383
-end)
-
-local autoSpinWheel = false
-
-Tab:AddSwitch("Auto Spin Fortune Wheel", function(state)
-    autoSpinWheel = state
-    if autoSpinWheel then
-        task.spawn(function()
-            local ReplicatedStorage = game:GetService("ReplicatedStorage")
-            local wheelRemote = ReplicatedStorage:WaitForChild("rEvents"):WaitForChild("openFortuneWheelRemote")
-            local wheelCatalog = ReplicatedStorage:WaitForChild("shared")
-                :WaitForChild("catalogs")
-                :WaitForChild("fortuneWheelChances")
-                :WaitForChild("Fortune Wheel")
-
-            while autoSpinWheel do
-                pcall(function()
-                    wheelRemote:InvokeServer("openFortuneWheel", wheelCatalog)
-                end)
-                task.wait(1) -- Delay per spin para hindi mag-lag ang remote
+    -- Auto Egg (shared state, no duplicate locals)
+    local eggMode = nil -- nil | 1800 | 3600
+    local function eatProteinEgg()
+        pcall(function()
+            local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+            local bp = LocalPlayer:FindFirstChild("Backpack")
+            local egg = (char and char:FindFirstChild("Protein Egg")) or (bp and bp:FindFirstChild("Protein Egg"))
+            local ev = LocalPlayer:FindFirstChild("muscleEvent")
+            if egg and ev then
+                ev:FireServer("proteinEgg", egg)
             end
         end)
     end
-end)
 
-local autoClaimGifts = false
+    task.spawn(function()
+        while true do
+            if eggMode then
+                eatProteinEgg()
+                local elapsed = 0
+                while eggMode and elapsed < eggMode do
+                    task.wait(1)
+                    elapsed += 1
+                end
+            else
+                task.wait(1)
+            end
+        end
+    end)
 
-Tab:AddSwitch("Auto Claim Gifts (1-8)", function(state)
-    autoClaimGifts = state
-    if autoClaimGifts then
+    Tab:AddSwitch("Auto Egg (30 Min)", function(state) eggMode = state and 1800 or nil end)
+    Tab:AddSwitch("Auto Egg (60 Min)", function(state) eggMode = state and 3600 or nil end)
+
+    -- Fortune Wheel & Free Gifts
+    local autoSpinWheel = false
+    Tab:AddSwitch("Auto Spin Fortune Wheel", function(state)
+        autoSpinWheel = state
+        if not state then return end
         task.spawn(function()
-            local remote = game:GetService("ReplicatedStorage")
-                :WaitForChild("rEvents")
-                :WaitForChild("freeGiftClaimRemote")
+            local wheelRemote = Events:WaitForChild("openFortuneWheelRemote")
+            local wheelCatalog = ReplicatedStorage:WaitForChild("shared"):WaitForChild("catalogs"):WaitForChild("fortuneWheelChances"):WaitForChild("Fortune Wheel")
+            while autoSpinWheel do
+                pcall(function() wheelRemote:InvokeServer("openFortuneWheel", wheelCatalog) end)
+                task.wait(1)
+            end
+        end)
+    end)
 
+    local autoClaimGifts = false
+    Tab:AddSwitch("Auto Claim Gifts (1-8)", function(state)
+        autoClaimGifts = state
+        if not state then return end
+        task.spawn(function()
+            local remote = Events:WaitForChild("freeGiftClaimRemote")
             while autoClaimGifts do
-                for giftNumber = 1, 8 do
+                for i = 1, 8 do
                     if not autoClaimGifts then break end
-                    pcall(function()
-                        remote:InvokeServer("claimGift", giftNumber)
-                    end)
+                    pcall(function() remote:InvokeServer("claimGift", i) end)
                     task.wait(0.2)
                 end
                 task.wait(2)
             end
         end)
-    end
-end)
-
-local Workspace = game:GetService("Workspace")
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-
-local waterParts = {
-	Parts = {},
-	PartSize = 2048,
-	TotalDistance = 50000,
-	StartPosition = Vector3.new(-2, -9.5, -2),
-}
-
-local steps = math.ceil(waterParts.TotalDistance / waterParts.PartSize) - 1
-
-for x = 0, steps do
-	for z = 0, steps do
-		local offsets = {
-			{ x * waterParts.PartSize, z * waterParts.PartSize, "Side_" .. x .. "_" .. z },
-			{ -x * waterParts.PartSize, z * waterParts.PartSize, "LeftRight_" .. x .. "_" .. z },
-			{ -x * waterParts.PartSize, -z * waterParts.PartSize, "UpLeft_" .. x .. "_" .. z },
-			{ x * waterParts.PartSize, -z * waterParts.PartSize, "UpRight_" .. x .. "_" .. z },
-		}
-
-		for _, offset in ipairs(offsets) do
-			local part = Instance.new("Part")
-			part.Size = Vector3.new(waterParts.PartSize, 1, waterParts.PartSize)
-			part.Position = waterParts.StartPosition + Vector3.new(offset[1], 0, offset[2])
-			part.Anchored = true
-			part.Transparency = 1
-			part.CanCollide = false
-			part.Name = "Part_" .. offset[3]
-			part.Parent = Workspace
-			table.insert(waterParts.Parts, part)
-		end
-	end
-end
-
-local walkOnWaterSwitch = Tab:AddSwitch("Walk on Water", function(bool)
-	for _, part in ipairs(waterParts.Parts) do
-		if part and part.Parent then
-			part.CanCollide = bool
-		end
-	end
-end)
-
-local infiniteJumpEnabled = false
-local jumpConnection
-
-local infiniteJumpSwitch = Tab:AddSwitch("Infinite Jump", function(bool)
-	infiniteJumpEnabled = bool
-
-	if bool and not jumpConnection then
-		jumpConnection = UserInputService.JumpRequest:Connect(function()
-			if not infiniteJumpEnabled then
-				return
-			end
-
-			local player = Players.LocalPlayer
-			local character = player and player.Character
-			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-
-			if humanoid then
-				humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
-			end
-		end)
-	elseif not bool and jumpConnection then
-		jumpConnection:Disconnect()
-		jumpConnection = nil
-	end
-end)
-
-walkOnWaterSwitch:Set(false)
-infiniteJumpSwitch:Set(false)
-
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-
-local LocalPlayer = Players.LocalPlayer
-local Leaderstats = LocalPlayer:WaitForChild("leaderstats")
-local MachineInUse = LocalPlayer:WaitForChild("machineInUse")
-local CurrentMap = LocalPlayer:WaitForChild("currentMap")
-local MuscleEvent = LocalPlayer:WaitForChild("muscleEvent")
-
-local Events = ReplicatedStorage:WaitForChild("rEvents")
-local MachineRemote = Events:WaitForChild("machineInteractRemote")
-local TravelRemote = Events:WaitForChild("areaTravelRemote")
-
-local MachinesFolder = workspace:WaitForChild("machinesFolder")
-local AreasFolder = workspace:WaitForChild("areaCircles")
-
-local function waitUntil(seconds, condition)
-    local deadline = os.clock() + seconds
-    while not condition() do
-        if os.clock() >= deadline then
-            return false
-        end
-        task.wait()
-    end
-    return true
-end
-
-local function splitWords(name)
-    return (name:gsub("(%l)(%u)", "%1 %2"))
-end
-
-local function safeRequire(path)
-    local ok, mod = pcall(function()
-        local cur = ReplicatedStorage
-        for segment in string.gmatch(path, "[^/]+") do
-            cur = cur:WaitForChild(segment, 5)
-        end
-        return require(cur)
     end)
-    return ok and mod or nil
-end
 
-local Game = {
-    Mastery = safeRequire("shared/config/GymMasteryConfig"),
-    Functions = safeRequire("shared/modules/GlobalFunctions"),
-    Replicator = safeRequire("packages/ReplicatorClient"),
-}
-
-local Mastery = {
-    Enabled = false,
-    BoardSeconds = 10,
-    SteadyInterval = 1 / 20,
-    Refused = setmetatable({}, { __mode = "k" }),
-}
-
-function Mastery:ReadData(...)
-    if not self.Replicator then
-        return nil
-    end
-    local keys = { ... }
-    local ok, data = pcall(function()
-        self.Data = self.Data or self.Replicator.get("Data")
-        if not self.Data then
-            return nil
-        end
-        if type(self.Data.TryIndex) == "function" then
-            return self.Data:TryIndex(keys)
-        end
-        local cur = self.Data
-        for _, key in keys do
-            if type(cur) ~= "table" then
-                return nil
-            end
-            cur = cur[key]
-        end
-        return cur
-    end)
-    return ok and data or nil
-end
-
-function Mastery:Character()
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not hum or not root or hum.Health <= 0 then
-        return nil
-    end
-    return char, hum, root
-end
-
-function Mastery:MoveTo(cframe)
-    local _, hum, root = self:Character()
-    if not root then
-        return false
-    end
-    if MachineInUse.Value then
-        if hum.SeatPart then
-            hum.Sit = false
-            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-        else
-            pcall(function()
-                MachineRemote:InvokeServer("leaveMachine")
-            end)
-        end
-        waitUntil(1, function()
-            return MachineInUse.Value == nil
-        end)
-    end
-    root.CFrame = cframe
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    return true
-end
-
-function Mastery:AreaOf(name)
-    for _, circle in AreasFolder:GetChildren() do
-        local area = circle:FindFirstChild("areaName")
-        if area and splitWords(area.Value) == name then
-            return circle
-        end
-    end
-    return nil
-end
-
-function Mastery:ExitOf(map)
-    for _, circle in AreasFolder:GetChildren() do
-        local area = circle:FindFirstChild("areaName")
-        if area and area.Value == "Beach" and circle:GetAttribute("MapId") == map then
-            return circle
-        end
-    end
-    return nil
-end
-
-function Mastery:IsInMap(map)
-    local cur = CurrentMap.Value
-    return cur == map or ((map == "" or map == "Beach") and (cur == "" or cur == "Beach"))
-end
-
-function Mastery:TravelTo(map)
-    for _ = 1, 2 do
-        if self:IsInMap(map) then
-            return true
-        end
-        local area = (map == "" or map == "Beach") and self:ExitOf(CurrentMap.Value) or self:AreaOf(splitWords(map))
-        local circle = area and (area:FindFirstChild("circleInner") or area:WaitForChild("circleInner", 5))
-        if not circle or not self:MoveTo(CFrame.new(circle.Position + Vector3.yAxis * 4)) then
-            return false
-        end
-        task.wait(0.3)
-        pcall(function()
-            TravelRemote:InvokeServer("travelToArea", area)
-        end)
-        if waitUntil(3, function()
-            return self:IsInMap(map)
-        end) then
-            task.wait(0.5)
-        end
-    end
-    return self:IsInMap(map)
-end
-
-function Mastery:CanUse(machine)
-    local reqs = machine:FindFirstChild("requirements")
-    if not reqs or #reqs:GetChildren() == 0 or machine:GetAttribute("IsOvercharged") == true then
-        return true
-    end
-    if Game.Functions and Game.Functions.checkIfPlayerCanUseMachine then
-        local ok, can = pcall(Game.Functions.checkIfPlayerCanUseMachine, LocalPlayer, reqs)
-        if ok then
-            return can
-        end
-    end
-    for _, req in reqs:GetChildren() do
-        local stat = Leaderstats:FindFirstChild(req.Name) or LocalPlayer:FindFirstChild(req.Name)
-        if stat and stat.Value >= req.Value then
-            return true
-        end
-    end
-    return false
-end
-
-function Mastery:GymOf(machine)
-    local order = Game.Mastery and Game.Mastery.ORDER or { "Frost", "Mythical", "Eternal", "Legends", "Jungle", "Industrial", "ZeroDegrees" }
-    for _, id in order do
-        local display = Game.Mastery and Game.Mastery.GYMS[id] and Game.Mastery.GYMS[id].DisplayName or `{splitWords(id)} Gym`
-        if machine.Name:find(splitWords(id), 1, true) then
-            return display
-        end
-    end
-    local map = machine:GetAttribute("MapId")
-    return map and splitWords(map) or "Main Island"
-end
-
-function Mastery:BestMachine(gymName)
-    local currentSeat = MachineInUse.Value
-    local currentModel = currentSeat and currentSeat.Parent
-    local best, bestScore
-
-    for _, model in MachinesFolder:GetChildren() do
-        local gain = model:FindFirstChild("strengthGain")
-        local repTime = model:FindFirstChild("repTime")
-        if gain and repTime and self:GymOf(model) == gymName then
-            local inUse = model:GetAttribute("InUseUserId")
-            local occupied = inUse ~= nil and inUse ~= 0 and inUse ~= LocalPlayer.UserId
-            if model == currentModel or (not occupied and os.clock() >= (self.Refused[model] or 0) and self:CanUse(model)) then
-                local score = gain.Value / math.max(repTime.Value, 0.01)
-                if not bestScore or score > bestScore or (score == bestScore and model == currentModel) then
-                    best = model
-                    bestScore = score
+    -- Walk on Water
+    local waterParts = {}
+    do
+        local partSize, totalDist, startPos = 2048, 50000, Vector3.new(-2, -9.5, -2)
+        local steps = math.ceil(totalDist / partSize) - 1
+        local dirs = { {1, 1}, {-1, 1}, {-1, -1}, {1, -1} }
+        for x = 0, steps do
+            for z = 0, steps do
+                for _, d in ipairs(dirs) do
+                    local p = Instance.new("Part")
+                    p.Size = Vector3.new(partSize, 1, partSize)
+                    p.Position = startPos + Vector3.new(x * partSize * d[1], 0, z * partSize * d[2])
+                    p.Anchored = true
+                    p.Transparency = 1
+                    p.CanCollide = false
+                    p.Parent = Workspace
+                    table.insert(waterParts, p)
                 end
             end
         end
     end
-    return best
-end
 
-function Mastery:Mount(machine)
-    if MachineInUse.Value and MachineInUse.Value.Parent == machine then
-        return true
-    end
-    local seat = machine:FindFirstChild("interactSeat") or machine:WaitForChild("interactSeat", 5)
-    if not seat then
-        return false
-    end
-    for _ = 1, 3 do
-        if not self:Character() then
-            return false
+    local walkOnWaterSwitch = Tab:AddSwitch("Walk on Water", function(bool)
+        for _, p in ipairs(waterParts) do
+            if p.Parent then p.CanCollide = bool end
         end
-        self:MoveTo(seat.CFrame + Vector3.yAxis * 3)
-        task.wait(0.25)
-        local ok, result = pcall(function()
-            return MachineRemote:InvokeServer("useMachine", seat)
-        end)
-        if ok and result and waitUntil(1.5, function()
-            return MachineInUse.Value == seat
-        end) then
-            return true
-        end
-    end
-    self.Refused[machine] = os.clock() + 60
-    return false
-end
-
-function Mastery:NextGym()
-    if not Game.Mastery or not Game.Replicator then
-        return nil
-    end
-    local ok, gym = pcall(function()
-        local raw = self:ReadData("gymMastery")
-        local progress = Game.Mastery.Normalize and Game.Mastery.Normalize(raw) or raw
-        if not progress then
-            return nil
-        end
-        local levels = progress.Levels or progress.levels or {}
-        for _, id in Game.Mastery.ORDER do
-            local gymInfo = Game.Mastery.GYMS[id]
-            local levelVal = levels[id] or 0
-            if gymInfo and levelVal < Game.Mastery.MAX_LEVEL and self:BestMachine(gymInfo.DisplayName) then
-                return gymInfo
-            end
-        end
-        return nil
     end)
-    return ok and gym or nil
-end
+    walkOnWaterSwitch:Set(false)
 
-function Mastery:SteadyReps(machine, seconds)
-    local deadline = os.clock() + seconds
-    local nextAt = os.clock()
-    while self.Enabled and os.clock() < deadline and MachineInUse.Value and MachineInUse.Value.Parent == machine do
-        pcall(function()
-            MuscleEvent:FireServer("rep")
-        end)
-        nextAt = math.max(nextAt + self.SteadyInterval, os.clock())
-        task.wait(math.max(0, nextAt - os.clock()))
-    end
-end
+    -- Infinite Jump
+    local jumpConn
+    local infiniteJumpSwitch = Tab:AddSwitch("Infinite Jump", function(bool)
+        if bool and not jumpConn then
+            jumpConn = UserInputService.JumpRequest:Connect(function()
+                local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+                if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+            end)
+        elseif not bool and jumpConn then
+            jumpConn:Disconnect()
+            jumpConn = nil
+        end
+    end)
+    infiniteJumpSwitch:Set(false)
 
-local Folder = Tab:AddFolder("Auto Mastery")
-local StatusLabel = Folder:AddLabel("Status: Idle")
+    -- Auto Mastery
+    do
+        local Leaderstats = LocalPlayer:WaitForChild("leaderstats")
+        local MachineInUse = LocalPlayer:WaitForChild("machineInUse")
+        local CurrentMap = LocalPlayer:WaitForChild("currentMap")
+        local MuscleEvent = LocalPlayer:WaitForChild("muscleEvent")
+        local MachineRemote = Events:WaitForChild("machineInteractRemote")
+        local TravelRemote = Events:WaitForChild("areaTravelRemote")
+        local MachinesFolder = Workspace:WaitForChild("machinesFolder")
+        local AreasFolder = Workspace:WaitForChild("areaCircles")
 
-local function setLabel(label, text)
-    if label then
-        pcall(function()
-            label.Text = text
-        end)
-    end
-end
+        local function safeRequire(path)
+            local ok, mod = pcall(function()
+                local cur = ReplicatedStorage
+                for seg in string.gmatch(path, "[^/]+") do
+                    cur = cur:WaitForChild(seg, 5)
+                end
+                return require(cur)
+            end)
+            return ok and mod or nil
+        end
 
-local worker
-local Switch = Folder:AddSwitch("Auto Mastery", function(state)
-    Mastery.Enabled = state
-    if state then
-        setLabel(StatusLabel, "Status: Running")
-        worker = task.spawn(function()
-            while Mastery.Enabled do
-                local gym = Mastery:NextGym()
-                if not gym then
-                    setLabel(StatusLabel, "Status: Maxed / Unavailable")
-                    task.wait(2)
-                elseif not Mastery:TravelTo(gym.MapName) then
-                    setLabel(StatusLabel, `Status: Travel failed ({gym.DisplayName})`)
-                    task.wait(5)
+        local Mastery = {
+            Enabled = false,
+            BoardSeconds = 10,
+            SteadyInterval = 1 / 20,
+            Refused = setmetatable({}, { __mode = "k" }),
+            MasteryCfg = safeRequire("shared/config/GymMasteryConfig"),
+            Funcs = safeRequire("shared/modules/GlobalFunctions"),
+            Replicator = safeRequire("packages/ReplicatorClient"),
+        }
+
+        function Mastery:Character()
+            local c = LocalPlayer.Character
+            local h = c and c:FindFirstChildOfClass("Humanoid")
+            local r = c and c:FindFirstChild("HumanoidRootPart")
+            return (h and r and h.Health > 0) and c or nil, h, r
+        end
+
+        function Mastery:MoveTo(cf)
+            local _, hum, root = self:Character()
+            if not root then return false end
+            if MachineInUse.Value then
+                if hum.SeatPart then
+                    hum.Sit = false
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
                 else
-                    local machine = Mastery:BestMachine(gym.DisplayName)
-                    if machine and Mastery:Mount(machine) then
-                        setLabel(StatusLabel, `Status: Training ({gym.DisplayName})`)
-                        Mastery:SteadyReps(machine, Mastery.BoardSeconds)
-                    else
-                        setLabel(StatusLabel, "Status: No free machine")
-                        task.wait(2)
-                    end
+                    pcall(function() MachineRemote:InvokeServer("leaveMachine") end)
                 end
+                waitUntil(1, function() return MachineInUse.Value == nil end)
             end
-            setLabel(StatusLabel, "Status: Idle")
-        end)
-    elseif worker then
-        task.cancel(worker)
-        worker = nil
-    end
-end)
-
-pcall(function()
-    if Folder.Show then
-        Folder:Show()
-    elseif Folder.Open then
-        Folder:Open()
-    end
-end)
-
-local AutoEquipTools = Tab:AddFolder("Auto Tools")
-
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-
-local function autoEquipItem(toolName, globalVar, customEventName, customEventArg)
-    AutoEquipTools:AddSwitch("Auto " .. toolName, function(Value)
-        _G[globalVar] = Value
-        
-        task.spawn(function()
-            while _G[globalVar] do
-                task.wait(0.1)
-                if not _G[globalVar] then break end
-                
-                local character = LocalPlayer.Character
-                local backpack = LocalPlayer.Backpack
-                
-                if character and character:FindFirstChildOfClass("Humanoid") then
-                    local humanoid = character:FindFirstChildOfClass("Humanoid")
-                    local equipped = character:FindFirstChild(toolName)
-                    
-                    if not equipped and backpack then
-                        local tool = backpack:FindFirstChild(toolName)
-                        if tool then
-                            humanoid:EquipTool(tool)
-                        end
-                    end
-                end
-            end
-        end)
-        
-        task.spawn(function()
-            while _G[globalVar] do
-                task.wait(0.1)
-                if not _G[globalVar] then break end
-                
-                local muscleEvent = LocalPlayer:FindFirstChild("muscleEvent")
-                if muscleEvent then
-                    if customEventName then
-                        muscleEvent:FireServer(customEventName, customEventArg)
-                    else
-                        muscleEvent:FireServer("rep")
-                    end
-                end
-            end
-        end)
-        
-        if not Value then
-            local character = LocalPlayer.Character
-            local backpack = LocalPlayer.Backpack
-            if character and backpack then
-                local equipped = character:FindFirstChild(toolName)
-                if equipped then
-                    equipped.Parent = backpack
-                end
-            end
-        end
-    end)
-end
-
-autoEquipItem("Weight", "AutoWeight")
-autoEquipItem("Pushups", "AutoPushups")
-autoEquipItem("Handstands", "AutoHandstands")
-autoEquipItem("Situps", "AutoSitups")
-autoEquipItem("Punch", "AutoPunch", "punch", "rightHand")
-
-AutoEquipTools:AddSwitch("Fast Tools", function(Value)
-    _G.FastTools = Value
-    
-    local toolSettings = {
-        {"Punch", "attackTime", Value and 0 or 0.35},
-        {"Ground Slam", "attackTime", Value and 0 or 6},
-        {"Stomp", "attackTime", Value and 0 or 7},
-        {"Handstands", "repTime", Value and 0 or 1},
-        {"Pushups", "repTime", Value and 0 or 1},
-        {"Weight", "repTime", Value and 0 or 1},
-        {"Situps", "repTime", Value and 0 or 1}
-    }
-    
-    if not Value then
-        local character = LocalPlayer.Character
-        local backpack = LocalPlayer.Backpack
-        
-        for _, toolInfo in ipairs(toolSettings) do
-            local toolName = toolInfo[1]
-            local propName = toolInfo[2]
-            local normalVal = toolInfo[3]
-            
-            if backpack then
-                local tool = backpack:FindFirstChild(toolName)
-                if tool and tool:FindFirstChild(propName) then
-                    tool[propName].Value = normalVal
-                end
-            end
-            
-            if character then
-                local equippedTool = character:FindFirstChild(toolName)
-                if equippedTool and equippedTool:FindFirstChild(propName) then
-                    equippedTool[propName].Value = normalVal
-                end
-            end
-        end
-        return
-    end
-    
-    task.spawn(function()
-        while _G.FastTools do
-            task.wait(0.01)
-            if not _G.FastTools then break end
-            
-            local character = LocalPlayer.Character
-            local backpack = LocalPlayer.Backpack
-            
-            for _, toolInfo in ipairs(toolSettings) do
-                local toolName = toolInfo[1]
-                local propName = toolInfo[2]
-                local propVal = toolInfo[3]
-                
-                if backpack then
-                    local tool = backpack:FindFirstChild(toolName)
-                    if tool and tool:FindFirstChild(propName) then
-                        tool[propName].Value = propVal
-                    end
-                end
-                
-                if character then
-                    local equippedTool = character:FindFirstChild(toolName)
-                    if equippedTool then
-                        if equippedTool:FindFirstChild(propName) then
-                            equippedTool[propName].Value = propVal
-                        end
-                        equippedTool:Activate()
-                    end
-                end
-            end
-        end
-    end)
-end)
-
-local foldermuscleking = Tab:AddFolder("Auto Farm Muscle King Gym")
-local folderJungle = Tab:AddFolder("Auto Farm Jungle Gym")
-local folderIndustrial = Tab:AddFolder("Auto Farm Industrial Gym")
-local folderzerodeegrees = Tab:AddFolder("Auto Farm Zero Degrees Gym")
-
-local function setupFarm(folder, switchName, cframeData)
-    local toggleState = false
-    folder:AddSwitch(switchName, function(State)
-        toggleState = State
-        if State then
-            task.spawn(function()
-                local vim = game:GetService("VirtualInputManager")
-                local player = game:GetService("Players").LocalPlayer
-                
-                while toggleState do
-                    local char = player.Character
-                    if char and char.PrimaryPart then
-                        char:SetPrimaryPartCFrame(cframeData)
-                        vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-                        task.wait()
-                        vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-                        player.muscleEvent:FireServer("rep")
-                    end
-                    task.wait(0.1)
-                end
-            end)
-        end
-    end)
-end
-
-setupFarm(foldermuscleking, "Auto Muscle King Bench", CFrame.new(-8591.50488, 50.5901375, -6043.19238, -0.669139445, -2.55843027e-08, 0.743136823, -2.22643166e-08, 1, 1.43800838e-08, -0.743136823, -6.92315316e-09, -0.669139445))
-setupFarm(foldermuscleking, "Auto Muscle King Boulder", CFrame.new(-8943.35547, 17.7376099, -5690.3916, -0.999047935, -5.99515326e-10, 0.0436266288, -1.51912172e-09, 1, -2.10458655e-08, -0.0436266288, -2.10921023e-08, -0.999047935))
-setupFarm(foldermuscleking, "Auto Muscle King Bar Lift", CFrame.new(-8773.96777, 17.7376099, -5667.83838, 0.999390841, 6.62388855e-09, -0.0348987281, -6.66035316e-09, 1, -9.28619293e-10, 0.0348987281, 1.16049148e-09, 0.999390841))
-setupFarm(foldermuscleking, "Auto Muscle King Squat", CFrame.new(-8758.00977, 17.7376137, -6045.76709, -0.999656856, -4.75829198e-09, 0.0261946898, -5.3371183e-09, 1, -2.20271801e-08, -0.0261946898, -2.21594263e-08, -0.999656856))
-
-setupFarm(folderJungle, "Auto Jungle Bench", CFrame.new(-8629.88086, 64.8842468, 1855.03467))
-setupFarm(folderJungle, "Auto Jungle Boulder", CFrame.new(-8616.05859, 7.31659031, 2678.5752, 0.0457093716, 1.70323364e-08, 0.998954773, 1.19739639e-07, 1, -2.25291075e-08, -0.998954773, 1.20644273e-07, 0.0457093716))
-setupFarm(folderJungle, "Auto Jungle Bar Lift", CFrame.new(-8678.05566, 14.5030098, 2089.25977))
-setupFarm(folderJungle, "Auto Jungle Squat", CFrame.new(-8377.31934, 4.66914463, 2856.92114, 0.999961913, 1.56388271e-08, -0.00872652605, -1.58251829e-08, 1, -2.12861728e-08, 0.00872652605, 2.14234621e-08, 0.999961913))
-
-setupFarm(folderIndustrial, "Auto Industrial Bench", CFrame.new(-5014.51611, 115.208725, 4476.58594, -0.999575138, -4.37821654e-08, 0.0291465465, -4.3081716e-08, 1, 2.46598688e-08, -0.0291465465, 2.33937101e-08, -0.999575138))
-setupFarm(folderIndustrial, "Auto Industrial Boulder", CFrame.new(-5458.48438, 60.9902954, 5232.47803, 0.0101241013, -1.71823249e-08, 0.99994874, -4.081814e-08, 1, 1.75964736e-08, -0.99994874, -4.09941947e-08, 0.0101241013))
-setupFarm(folderIndustrial, "Auto Industrial Bar Lift", CFrame.new(-5492.37158, 58.3428535, 4643.16602, 0.0436159857, 4.01579143e-08, 0.999048352, 1.37346747e-08, 1, -4.07957863e-08, -0.999048352, 1.55009534e-08, 0.0436159857))
-setupFarm(folderIndustrial, "Auto Industrial Squat", CFrame.new(-5219.06494, 58.3428574, 5413.42725, 0.999914527, -3.62760821e-09, -0.0130761229, 2.43159137e-09, 1, -9.14816027e-08, 0.0130761229, 9.144199e-08, 0.999914527))
-
-setupFarm(folderzerodeegrees, "Auto Zero Deegrees Bench", CFrame.new(-4893.67, 103.81, 10136.41))
-setupFarm(folderzerodeegrees, "Auto Zero Deegrees Boulder", CFrame.new(-5338.53, 46.94, 10910.00))
-setupFarm(folderzerodeegrees, "Auto Zero Deegrees Bar Lift", CFrame.new(-5369.65, 46.94, 10323.81))
-setupFarm(folderzerodeegrees, "Auto Zero Deegrees Squat", CFrame.new(-5101.27, 46.94, 11101.26))
-
-local Tab = window:AddTab("Fast Rebirths")
-
-local fastRebirth = false
-local repMultiplier = 10
-local runToken = 0
-
-local grindingPets = {
-    'Frosted Cookie Fox',
-    'Glacier Wyrm',
-    'Chainfang Wyvern',
-    'Peppermint Griffin',
-    'Winter Seraph',
-    'Swift Samurai',
-	'Omega Overlord',
-	'Inferno Drake',
-    'Common Boss Pet',
-    'Rare Boss Pet',
-    'Epic Boss Pet',
-    'Rainbow Boss Pet',
-    'Legendary Boss Pet',
-    'Mythic Boss Pet'
-}
-
-local rebirthPets = {
-    'Tribal Overlord',
-    'Titanium Hydra',
-    'Eclipse Devourer',
-    'Celestial Polaris Kitsune'
-}
-
--- Shared rebirth tracker state (persists across ON/OFF toggles)
-local startRebirths = nil
-local accumulatedElapsed = 0
-local lastResumeTime = nil
-local trackerInitialized = false
-local trackerLoopRunning = false
-
--- ==========================================
--- REBIRTH STATS TRACKER UI LABELS
--- ==========================================
-local currentRebLabel = Tab:AddLabel("Current Rebirths: 0")
-local gainedRebLabel = Tab:AddLabel("Gained Rebirths: 0")
-local rebPerMinLabel = Tab:AddLabel("Rebirths / Minute: 0")
-local rebPerHourLabel = Tab:AddLabel("Rebirths / Hour: 0")
-local rebPerDayLabel = Tab:AddLabel("Rebirths / Day: 0")
-local rebPerWeekLabel = Tab:AddLabel("Rebirths / Week: 0")
-local rebPerMonthLabel = Tab:AddLabel("Rebirths / Month: 0")
-local elapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
-
-local Players = game:GetService('Players')
-local ReplicatedStorage = game:GetService('ReplicatedStorage')
-local RunService = game:GetService('RunService')
-local LocalPlayer = Players.LocalPlayer
-
-local function getLeaderstats()
-    return LocalPlayer and LocalPlayer:FindFirstChild('leaderstats')
-end
-
-local function getRebirthStat()
-    local ls = getLeaderstats()
-    return ls and ls:FindFirstChild('Rebirths')
-end
-
-local function getStrengthStat()
-    local ls = getLeaderstats()
-    return ls and ls:FindFirstChild('Strength')
-end
-
-local function formatNumber(n)
-    local formatted = tostring(math.floor(tonumber(n) or 0))
-    local k
-    while true do
-        formatted, k = string.gsub(formatted, "^(-?%d+)(%d%d%d)", '%1,%2')
-        if k == 0 then break end
-    end
-    return formatted
-end
-
-local function formatTime(seconds)
-    local s = math.max(0, math.floor(tonumber(seconds) or 0))
-    local hrs = math.floor(s / 3600)
-    local mins = math.floor((s % 3600) / 60)
-    local secs = s % 60
-    return string.format("%02d:%02d:%02d", hrs, mins, secs)
-end
-
-local function updateRebirthLabels(currentRebs, gainedRebs, perMin, perHour, perDay, perWeek, perMonth, elapsed)
-    currentRebLabel.Text = "Current Rebirths: " .. formatNumber(currentRebs)
-    gainedRebLabel.Text = "Gained Rebirths: +" .. formatNumber(gainedRebs)
-    rebPerMinLabel.Text = "Rebirths / Minute: " .. formatNumber(perMin)
-    rebPerHourLabel.Text = "Rebirths / Hour: " .. formatNumber(perHour)
-    rebPerDayLabel.Text = "Rebirths / Day: " .. formatNumber(perDay)
-    rebPerWeekLabel.Text = "Rebirths / Week: " .. formatNumber(perWeek)
-    rebPerMonthLabel.Text = "Rebirths / Month: " .. formatNumber(perMonth)
-    elapsedLabel.Text = "Time Elapsed: " .. formatTime(elapsed)
-end
-
-local function getTotalElapsed()
-    if fastRebirth and lastResumeTime then
-        return accumulatedElapsed + math.max(0, os.clock() - lastResumeTime)
-    end
-    return accumulatedElapsed
-end
-
-local function refreshTrackerUI()
-    local rebirthStat = getRebirthStat()
-    local currentRebs = rebirthStat and rebirthStat.Value or 0
-
-    if not trackerInitialized then
-        startRebirths = currentRebs
-        trackerInitialized = true
-    end
-
-    local gainedRebs = math.max(0, currentRebs - (startRebirths or currentRebs))
-    local elapsed = getTotalElapsed()
-
-    local rebPerMin = elapsed > 0 and ((gainedRebs / elapsed) * 60) or 0
-    local rebPerHour = rebPerMin * 60
-    local rebPerDay = rebPerHour * 24
-    local rebPerWeek = rebPerDay * 7
-    local rebPerMonth = rebPerDay * 30
-
-    updateRebirthLabels(currentRebs, gainedRebs, rebPerMin, rebPerHour, rebPerDay, rebPerWeek, rebPerMonth, elapsed)
-end
-
-local function resetRebirthCalculations()
-    local rebirthStat = getRebirthStat()
-    local currentRebs = rebirthStat and rebirthStat.Value or 0
-
-    startRebirths = currentRebs
-    accumulatedElapsed = 0
-    lastResumeTime = fastRebirth and os.clock() or nil
-    trackerInitialized = true
-
-    updateRebirthLabels(currentRebs, 0, 0, 0, 0, 0, 0, 0)
-end
-
-local function startTrackerLoop()
-    if trackerLoopRunning then return end
-    trackerLoopRunning = true
-
-    task.spawn(function()
-        while true do
-            pcall(refreshTrackerUI)
-            task.wait(0.5)
-        end
-    end)
-end
-
-startTrackerLoop()
-
--- ==========================================
--- SAFE REMOTE & PET HELPERS
--- ==========================================
-local function getMuscleEvent()
-    return LocalPlayer:FindFirstChild('muscleEvent')
-end
-
-local function getDeadliftSeat()
-    local machines = workspace:FindFirstChild('machinesFolder')
-    local deadlift = machines and machines:FindFirstChild('Deadlift')
-    return deadlift and deadlift:FindFirstChild('interactSeat')
-end
-
-local function getEquipPetRemote()
-    local rEvents = ReplicatedStorage:FindFirstChild('rEvents')
-    return rEvents and rEvents:FindFirstChild('equipPetEvent')
-end
-
-local function invokeRebirth()
-    local rEvents = ReplicatedStorage:FindFirstChild('rEvents')
-    local remote = rEvents and rEvents:FindFirstChild('rebirthRemote')
-    if not remote then return false end
-
-    if remote:IsA('RemoteFunction') then
-        local ok = pcall(function()
-            remote:InvokeServer('rebirthRequest')
-        end)
-        return ok
-    elseif remote:IsA('RemoteEvent') then
-        local ok = pcall(function()
-            remote:FireServer('rebirthRequest')
-        end)
-        return ok
-    end
-    return false
-end
-
-local function unequipAllPets()
-    local equipRemote = getEquipPetRemote()
-    local petsFolder = LocalPlayer:FindFirstChild('petsFolder')
-    if not equipRemote or not petsFolder then return end
-
-    for _, folder in ipairs(petsFolder:GetChildren()) do
-        if folder:IsA('Folder') then
-            for _, pet in ipairs(folder:GetChildren()) do
-                pcall(function()
-                    equipRemote:FireServer('unequipPet', pet)
-                end)
-            end
-        end
-    end
-end
-
-local function equipPets(targetPets)
-    local equipRemote = getEquipPetRemote()
-    local petsFolder = LocalPlayer:FindFirstChild('petsFolder')
-    if not equipRemote or not petsFolder then return end
-
-    for _, targetName in ipairs(targetPets) do
-        local targetLower = targetName:lower()
-        for _, folder in ipairs(petsFolder:GetChildren()) do
-            if folder:IsA('Folder') then
-                for _, pet in ipairs(folder:GetChildren()) do
-                    if string.find(pet.Name:lower(), targetLower, 1, true) then
-                        pcall(function()
-                            equipRemote:FireServer('equipPet', pet)
-                        end)
-                        task.wait(0.05)
-                    end
-                end
-            end
-        end
-    end
-end
-
-local function getRequiredStrength(rebirths)
-    local req = 10000 + (5000 * rebirths)
-    local ultFolder = LocalPlayer:FindFirstChild('ultimatesFolder')
-    local goldenRebirth = ultFolder and ultFolder:FindFirstChild('Golden Rebirth')
-    if goldenRebirth and typeof(goldenRebirth.Value) == 'number' then
-        req = math.floor(req * (1 - math.clamp(goldenRebirth.Value, 0, 8) * 0.1))
-    end
-    return req
-end
-
--- ==========================================
--- MAIN SWITCH, RESET BUTTON & LOOPS
--- ==========================================
-local Fastrebs = Tab:AddSwitch("Fast Rebirth", function(state)
-    if not state then
-        runToken += 1
-        if fastRebirth and lastResumeTime then
-            accumulatedElapsed = accumulatedElapsed + math.max(0, os.clock() - lastResumeTime)
-            lastResumeTime = nil
-        end
-        fastRebirth = false
-        refreshTrackerUI()
-        return
-    end
-
-    if fastRebirth then return end
-    fastRebirth = true
-    runToken += 1
-    local currentToken = runToken
-
-    local rebirthStat = getRebirthStat()
-    if not trackerInitialized and rebirthStat then
-        startRebirths = rebirthStat.Value
-        trackerInitialized = true
-    end
-    lastResumeTime = os.clock()
-
-    -- Rep loop
-    task.spawn(function()
-        while fastRebirth and runToken == currentToken do
-            local muscleEvent = getMuscleEvent()
-            local deadliftSeat = getDeadliftSeat()
-            if muscleEvent then
-                pcall(function()
-                    for _ = 1, repMultiplier do
-                        if deadliftSeat then
-                            muscleEvent:FireServer("rep", deadliftSeat)
-                        else
-                            muscleEvent:FireServer("rep")
-                        end
-                    end
-                end)
-            end
-            RunService.Heartbeat:Wait()
-        end
-    end)
-
-    -- Rebirth & pet-swap loop
-    task.spawn(function()
-        while fastRebirth and runToken == currentToken do
-            local rebStat = getRebirthStat()
-            local strStat = getStrengthStat()
-            if not rebStat or not strStat then
-                task.wait(0.1)
-                continue
-            end
-
-            local targetStrength = getRequiredStrength(rebStat.Value)
-
-            unequipAllPets()
-            task.wait(0.1)
-            equipPets(grindingPets)
-
-            while fastRebirth and runToken == currentToken and strStat.Value < targetStrength do
-                task.wait(0.1)
-            end
-
-            if not fastRebirth or runToken ~= currentToken then break end
-
-            unequipAllPets()
-            task.wait(0.1)
-            equipPets(rebirthPets)
-            task.wait(0.1)
-
-            local startVal = rebStat.Value
-            local attempts = 0
-            repeat
-                invokeRebirth()
-                attempts += 1
-                task.wait(0.1)
-            until rebStat.Value > startVal or attempts >= 40 or not fastRebirth or runToken ~= currentToken
-
-            task.wait(0.1)
-        end
-    end)
-end)
-
-Tab:AddButton('Reset Calculations', function()
-    resetRebirthCalculations()
-end)
-
-Tab:AddButton("Zero Degrees Bar Lift", function()
-    local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    if hrp then
-        hrp.CFrame = CFrame.new(-5380.54, 46.94, 10324.57)
-    end
-
-    task.spawn(function()
-        task.wait(0.15)
-        local vim = game:GetService("VirtualInputManager")
-        for _ = 1, 10 do
-            local triggered = false
-            for _, obj in ipairs(workspace:GetDescendants()) do
-                if obj:IsA("ProximityPrompt") and obj.Enabled then
-                    local parent = obj.Parent
-                    local pos = parent and (parent:IsA("BasePart") and parent.Position or (parent:IsA("Model") and parent:GetPivot().Position))
-                    if pos and hrp and (hrp.Position - pos).Magnitude <= (obj.MaxActivationDistance + 8) then
-                        pcall(function()
-                            fireproximityprompt(obj)
-                            triggered = true
-                        end)
-                    end
-                end
-            end
-
-            if not triggered then
-                pcall(function()
-                    if vim then
-                        vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-                        task.wait(0.03)
-                        vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-                    elseif keypress and keyrelease then
-                        keypress(0x45)
-                        task.wait(0.03)
-                        keyrelease(0x45)
-                    end
-                end)
-            end
-            task.wait(0.5)
-        end
-    end)
-end)
-
-local Tab = window:AddTab("Fast Strength")
-
-getgenv().ThreadCount = getgenv().ThreadCount or 1
-getgenv().isGrinding = getgenv().isGrinding or false
-
--- Shared tracker state (persists across ON/OFF toggles)
-local startStrength = nil
-local accumulatedElapsed = 0
-local lastResumeTime = nil
-local strTrackerInitialized = false
-local strTrackerLoopRunning = false
-
--- ==========================================
--- STRENGTH STATS TRACKER UI LABELS
--- ==========================================
-local currentStrLabel = Tab:AddLabel("Current Strength: 0")
-local gainedStrLabel = Tab:AddLabel("Gained Strength: 0")
-local strPerMinLabel = Tab:AddLabel("Strength / Minute: 0")
-local strPerHourLabel = Tab:AddLabel("Strength / Hour: 0")
-local strPerDayLabel = Tab:AddLabel("Strength / Day: 0")
-local strPerWeekLabel = Tab:AddLabel("Strength / Week: 0")
-local strPerMonthLabel = Tab:AddLabel("Strength / Month: 0")
-local strElapsedLabel = Tab:AddLabel("Time Elapsed: 00:00:00")
-
-local function getStrengthStat()
-    local localPlayer = game:GetService('Players').LocalPlayer
-    local leaderstats = localPlayer and localPlayer:FindFirstChild('leaderstats')
-    return leaderstats and leaderstats:FindFirstChild('Strength')
-end
-
--- Helper para sa malalaking numbers ng Strength (K, M, B, T, Qa, Qi...)
-local suffixes = {"", "K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"}
-local function formatStrength(n)
-    if n < 1000 then
-        return tostring(math.floor(n))
-    end
-    local index = 1
-    while n >= 1000 and index < #suffixes do
-        n = n / 1000
-        index = index + 1
-    end
-    return string.format("%.2f%s", n, suffixes[index])
-end
-
--- Helper para sa oras (HH:MM:SS)
-local function formatTime(seconds)
-    local hrs = math.floor(seconds / 3600)
-    local mins = math.floor((seconds % 3600) / 60)
-    local secs = math.floor(seconds % 60)
-    return string.format("%02d:%02d:%02d", hrs, mins, secs)
-end
-
-local function updateStrengthLabels(currentStr, gainedStr, perMin, perHour, perDay, perWeek, perMonth, elapsed)
-    currentStrLabel.Text = "Current Strength: " .. formatStrength(currentStr)
-    gainedStrLabel.Text = "Gained Strength: +" .. formatStrength(gainedStr)
-    strPerMinLabel.Text = "Strength / Minute: " .. formatStrength(perMin)
-    strPerHourLabel.Text = "Strength / Hour: " .. formatStrength(perHour)
-    strPerDayLabel.Text = "Strength / Day: " .. formatStrength(perDay)
-    strPerWeekLabel.Text = "Strength / Week: " .. formatStrength(perWeek)
-    strPerMonthLabel.Text = "Strength / Month: " .. formatStrength(perMonth)
-    strElapsedLabel.Text = "Time Elapsed: " .. formatTime(elapsed)
-end
-
-local function getTotalElapsed()
-    if getgenv().isGrinding and lastResumeTime then
-        return accumulatedElapsed + math.max(0, tick() - lastResumeTime)
-    end
-    return accumulatedElapsed
-end
-
-local function refreshStrengthTrackerUI()
-    local strengthStat = getStrengthStat()
-    local currentStr = strengthStat and strengthStat.Value or 0
-
-    if not strTrackerInitialized then
-        startStrength = currentStr
-        strTrackerInitialized = true
-    end
-
-    local gainedStr = math.max(0, currentStr - (startStrength or currentStr))
-    local elapsed = getTotalElapsed()
-
-    local strPerMin = 0
-    if elapsed > 0 then
-        strPerMin = (gainedStr / elapsed) * 60
-    end
-    local strPerHour = strPerMin * 60
-    local strPerDay = strPerHour * 24
-    local strPerWeek = strPerDay * 7
-    local strPerMonth = strPerDay * 30
-
-    updateStrengthLabels(currentStr, gainedStr, strPerMin, strPerHour, strPerDay, strPerWeek, strPerMonth, elapsed)
-end
-
-local function resetStrengthCalculations()
-    local strengthStat = getStrengthStat()
-    local currentStr = strengthStat and strengthStat.Value or 0
-
-    startStrength = currentStr
-    accumulatedElapsed = 0
-    lastResumeTime = getgenv().isGrinding and tick() or nil
-    strTrackerInitialized = true
-
-    updateStrengthLabels(currentStr, 0, 0, 0, 0, 0, 0, 0)
-end
-
-local function startStrengthTrackerLoop()
-    if strTrackerLoopRunning then return end
-    strTrackerLoopRunning = true
-
-    task.spawn(function()
-        while true do
-            refreshStrengthTrackerUI()
-            task.wait(0.5)
-        end
-    end)
-end
-
-startStrengthTrackerLoop()
-
--- ==========================================
--- STRENGTH GRIND TEXTBOX, SWITCH & RESET BUTTON
--- ==========================================
-Tab:AddTextBox('Enter Rep Speed', function(p273)
-    local v274 = tonumber(p273)
-    if v274 and 0 < v274 then
-        getgenv().ThreadCount = math.floor(v274)
-        print('Thread count set to:', getgenv().ThreadCount)
-    else
-        warn('Invalid number of threads entered.')
-    end
-end)
-
-Tab:AddSwitch('Start Gaining Strength', function(p275)
-    local wasGrinding = getgenv().isGrinding
-    local turningOn = p275 and not wasGrinding
-    local turningOff = not p275 and wasGrinding
-
-    if turningOff then
-        if lastResumeTime then
-            accumulatedElapsed = accumulatedElapsed + math.max(0, tick() - lastResumeTime)
-            lastResumeTime = nil
-        end
-        getgenv().isGrinding = false
-        refreshStrengthTrackerUI()
-        return
-    end
-
-    getgenv().isGrinding = p275
-    if not getgenv().isGrinding then return end
-
-    local localPlayer = game:GetService('Players').LocalPlayer
-    local strengthStat = localPlayer:WaitForChild('leaderstats'):WaitForChild('Strength')
-    local muscleEvent = localPlayer:WaitForChild('muscleEvent')
-
-    if turningOn then
-        if not strTrackerInitialized then
-            startStrength = strengthStat.Value
-            strTrackerInitialized = true
-        end
-        lastResumeTime = tick()
-    end
-
-    -- Rep Grinding Threads
-    for _ = 1, getgenv().ThreadCount do
-        task.spawn(function()
-            while getgenv().isGrinding do
-                local v276, v277 = pcall(function()
-                    muscleEvent:FireServer('rep')
-                end)
-                if not v276 then
-                    warn('Failed to fire rep:', v277)
-                end
-                task.wait(0.01)
-            end
-        end)
-    end
-end)
-
-Tab:AddButton('Reset Calculations', function()
-    resetStrengthCalculations()
-end)
-
-local PlacesTab = window:AddTab("Teleport")
-
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-
-local LocalPlayer = Players.LocalPlayer
-local MachineInUse = LocalPlayer:WaitForChild("machineInUse")
-local CurrentMap = LocalPlayer:WaitForChild("currentMap")
-
-local Events = ReplicatedStorage:WaitForChild("rEvents")
-local MachineRemote = Events:WaitForChild("machineInteractRemote")
-local TravelRemote = Events:WaitForChild("areaTravelRemote")
-
-local AreasFolder = workspace:WaitForChild("areaCircles")
-
-local GOTO = {
-    GymHeight = Vector3.new(0, 4, 0),
-    StreamSeconds = 5,
-    EnchantPos = Vector3.new(71, 11, 420.6),
-    EnchantOffset = Vector3.new(0, 3, 14),
-    Islands = {
-        { Title = "Main Island", Position = Vector3.new(16, 9, 133.8) },
-        { Title = "Beach", Position = Vector3.new(-8, 9, -169) },
-        { Title = "Tiny Island", Position = Vector3.new(-37, 9.2, 1919) },
-        { Title = "Brawl Lava", Position = Vector3.new(4471.00, 119.20, -8836.00) },
-        { Title = "Brawl Desert", Position = Vector3.new(960.00, 17.23, -7398.00) },
-        { Title = "Brawl Regular", Position = Vector3.new(-1849.00, 17.23, -6335.00) },
-    },
-}
-
-local function waitUntil(seconds, condition)
-    local deadline = os.clock() + seconds
-    while not condition() do
-        if os.clock() >= deadline then
-            return false
-        end
-        task.wait()
-    end
-    return true
-end
-
-local function splitWords(name)
-    return (name:gsub("(%l)(%u)", "%1 %2"))
-end
-
-local Teleport = {}
-
-function Teleport:Character()
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not hum or not root or hum.Health <= 0 then
-        return nil
-    end
-    return char, hum, root
-end
-
-function Teleport:LeaveMachine()
-    if not MachineInUse.Value then
-        return
-    end
-    local _, hum = self:Character()
-    if hum and hum.SeatPart then
-        hum.Sit = false
-        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
-    else
-        pcall(function()
-            MachineRemote:InvokeServer("leaveMachine")
-        end)
-    end
-    waitUntil(1, function()
-        return MachineInUse.Value == nil
-    end)
-end
-
-function Teleport:MoveTo(cframe)
-    local _, _, root = self:Character()
-    if not root then
-        return false
-    end
-    self:LeaveMachine()
-    _, _, root = self:Character()
-    if not root then
-        return false
-    end
-    root.CFrame = cframe
-    root.AssemblyLinearVelocity = Vector3.zero
-    root.AssemblyAngularVelocity = Vector3.zero
-    return true
-end
-
-function Teleport:IsMainWorld(map)
-    return map == "" or map == "Beach"
-end
-
-function Teleport:IsInMap(map)
-    local cur = CurrentMap.Value
-    return cur == map or (self:IsMainWorld(map) and self:IsMainWorld(cur))
-end
-
-function Teleport:AreaOf(name)
-    for _, circle in AreasFolder:GetChildren() do
-        local area = circle:FindFirstChild("areaName")
-        if area and splitWords(area.Value) == name then
-            return circle
-        end
-    end
-    return nil
-end
-
-function Teleport:ExitOf(map)
-    if not map or map == "" then
-        return nil
-    end
-    for _, circle in AreasFolder:GetChildren() do
-        local area = circle:FindFirstChild("areaName")
-        if area and area.Value == "Beach" and circle:GetAttribute("MapId") == map then
-            return circle
-        end
-    end
-    return nil
-end
-
-function Teleport:TravelTo(map)
-    if not map then
-        return false
-    end
-    for _ = 1, 2 do
-        if self:IsInMap(map) then
+            root.CFrame = cf
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
             return true
         end
-        local area = self:IsMainWorld(map) and self:ExitOf(CurrentMap.Value) or self:AreaOf(splitWords(map))
-        local circle = area and (area:FindFirstChild("circleInner") or area:WaitForChild("circleInner", 5))
-        if not circle or not self:MoveTo(CFrame.new(circle.Position + Vector3.yAxis * 4)) then
+
+        function Mastery:IsInMap(map)
+            local cur = CurrentMap.Value
+            return cur == map or ((map == "" or map == "Beach") and (cur == "" or cur == "Beach"))
+        end
+
+        function Mastery:TravelTo(map)
+            for _ = 1, 2 do
+                if self:IsInMap(map) then return true end
+                local targetArea
+                for _, circle in ipairs(AreasFolder:GetChildren()) do
+                    local area = circle:FindFirstChild("areaName")
+                    if area then
+                        if (map == "" or map == "Beach") and area.Value == "Beach" and circle:GetAttribute("MapId") == CurrentMap.Value then
+                            targetArea = circle; break
+                        elseif splitWords(area.Value) == splitWords(map) then
+                            targetArea = circle; break
+                        end
+                    end
+                end
+                local inner = targetArea and (targetArea:FindFirstChild("circleInner") or targetArea:WaitForChild("circleInner", 5))
+                if not inner or not self:MoveTo(CFrame.new(inner.Position + Vector3.yAxis * 4)) then return false end
+                task.wait(0.3)
+                pcall(function() TravelRemote:InvokeServer("travelToArea", targetArea) end)
+                if waitUntil(3, function() return self:IsInMap(map) end) then task.wait(0.5) end
+            end
+            return self:IsInMap(map)
+        end
+
+        function Mastery:CanUse(machine)
+            local reqs = machine:FindFirstChild("requirements")
+            if not reqs or #reqs:GetChildren() == 0 or machine:GetAttribute("IsOvercharged") == true then return true end
+            if self.Funcs and self.Funcs.checkIfPlayerCanUseMachine then
+                local ok, can = pcall(self.Funcs.checkIfPlayerCanUseMachine, LocalPlayer, reqs)
+                if ok then return can end
+            end
+            for _, req in ipairs(reqs:GetChildren()) do
+                local stat = Leaderstats:FindFirstChild(req.Name) or LocalPlayer:FindFirstChild(req.Name)
+                if stat and stat.Value >= req.Value then return true end
+            end
             return false
         end
-        task.wait(0.3)
-        pcall(function()
-            TravelRemote:InvokeServer("travelToArea", area)
+
+        function Mastery:GymOf(machine)
+            local cfg = self.MasteryCfg
+            local order = cfg and cfg.ORDER or { "Frost", "Mythical", "Eternal", "Legends", "Jungle", "Industrial", "ZeroDegrees" }
+            for _, id in ipairs(order) do
+                local disp = (cfg and cfg.GYMS[id] and cfg.GYMS[id].DisplayName) or (splitWords(id) .. " Gym")
+                if machine.Name:find(splitWords(id), 1, true) then return disp end
+            end
+            local map = machine:GetAttribute("MapId")
+            return map and splitWords(map) or "Main Island"
+        end
+
+        function Mastery:BestMachine(gymName)
+            local curModel = MachineInUse.Value and MachineInUse.Value.Parent
+            local best, bestScore
+            for _, model in ipairs(MachinesFolder:GetChildren()) do
+                local gain, repTime = model:FindFirstChild("strengthGain"), model:FindFirstChild("repTime")
+                if gain and repTime and self:GymOf(model) == gymName then
+                    local uid = model:GetAttribute("InUseUserId")
+                    local occupied = uid ~= nil and uid ~= 0 and uid ~= LocalPlayer.UserId
+                    if model == curModel or (not occupied and os.clock() >= (self.Refused[model] or 0) and self:CanUse(model)) then
+                        local score = gain.Value / math.max(repTime.Value, 0.01)
+                        if not bestScore or score > bestScore or (score == bestScore and model == curModel) then
+                            best, bestScore = model, score
+                        end
+                    end
+                end
+            end
+            return best
+        end
+
+        function Mastery:Mount(machine)
+            if MachineInUse.Value and MachineInUse.Value.Parent == machine then return true end
+            local seat = machine:FindFirstChild("interactSeat") or machine:WaitForChild("interactSeat", 5)
+            if not seat then return false end
+            for _ = 1, 3 do
+                if not self:Character() then return false end
+                self:MoveTo(seat.CFrame + Vector3.yAxis * 3)
+                task.wait(0.25)
+                local ok, res = pcall(function() return MachineRemote:InvokeServer("useMachine", seat) end)
+                if ok and res and waitUntil(1.5, function() return MachineInUse.Value == seat end) then return true end
+            end
+            self.Refused[machine] = os.clock() + 60
+            return false
+        end
+
+        function Mastery:NextGym()
+            local cfg, rep = self.MasteryCfg, self.Replicator
+            if not cfg or not rep then return nil end
+            local ok, gym = pcall(function()
+                self.Data = self.Data or rep.get("Data")
+                local raw = self.Data and (type(self.Data.TryIndex) == "function" and self.Data:TryIndex({"gymMastery"}) or self.Data.gymMastery)
+                local prog = cfg.Normalize and cfg.Normalize(raw) or raw
+                local levels = prog and (prog.Levels or prog.levels) or {}
+                for _, id in ipairs(cfg.ORDER) do
+                    local info = cfg.GYMS[id]
+                    if info and (levels[id] or 0) < cfg.MAX_LEVEL and self:BestMachine(info.DisplayName) then
+                        return info
+                    end
+                end
+            end)
+            return ok and gym or nil
+        end
+
+        local Folder = Tab:AddFolder("Auto Mastery")
+        local StatusLabel = Folder:AddLabel("Status: Idle")
+        local worker
+        Folder:AddSwitch("Auto Mastery", function(state)
+            Mastery.Enabled = state
+            if state then
+                StatusLabel.Text = "Status: Running"
+                worker = task.spawn(function()
+                    while Mastery.Enabled do
+                        local gym = Mastery:NextGym()
+                        if not gym then
+                            StatusLabel.Text = "Status: Maxed / Unavailable"
+                            task.wait(2)
+                        elseif not Mastery:TravelTo(gym.MapName) then
+                            StatusLabel.Text = "Status: Travel failed (" .. gym.DisplayName .. ")"
+                            task.wait(5)
+                        else
+                            local m = Mastery:BestMachine(gym.DisplayName)
+                            if m and Mastery:Mount(m) then
+                                StatusLabel.Text = "Status: Training (" .. gym.DisplayName .. ")"
+                                local deadline = os.clock() + Mastery.BoardSeconds
+                                while Mastery.Enabled and os.clock() < deadline and MachineInUse.Value and MachineInUse.Value.Parent == m do
+                                    pcall(function() MuscleEvent:FireServer("rep") end)
+                                    task.wait(Mastery.SteadyInterval)
+                                end
+                            else
+                                StatusLabel.Text = "Status: No free machine"
+                                task.wait(2)
+                            end
+                        end
+                    end
+                    StatusLabel.Text = "Status: Idle"
+                end)
+            elseif worker then
+                task.cancel(worker)
+                worker = nil
+            end
         end)
-        if waitUntil(3, function()
-            return self:IsInMap(map)
-        end) then
-            task.wait(0.5)
+        pcall(function() if Folder.Show then Folder:Show() elseif Folder.Open then Folder:Open() end end)
+    end
+
+    -- Auto Tools
+    do
+        local AutoEquipTools = Tab:AddFolder("Auto Tools")
+        local function autoEquipItem(toolName, globalVar, customEventName, customEventArg)
+            AutoEquipTools:AddSwitch("Auto " .. toolName, function(value)
+                _G[globalVar] = value
+                if not value then
+                    local char, bp = LocalPlayer.Character, LocalPlayer:FindFirstChild("Backpack")
+                    local eq = char and char:FindFirstChild(toolName)
+                    if eq and bp then eq.Parent = bp end
+                    return
+                end
+                task.spawn(function()
+                    while _G[globalVar] do
+                        local char, bp = LocalPlayer.Character, LocalPlayer:FindFirstChild("Backpack")
+                        local hum = char and char:FindFirstChildOfClass("Humanoid")
+                        if hum and bp and not char:FindFirstChild(toolName) then
+                            local tool = bp:FindFirstChild(toolName)
+                            if tool then pcall(function() hum:EquipTool(tool) end) end
+                        end
+                        local ev = LocalPlayer:FindFirstChild("muscleEvent")
+                        if ev then
+                            pcall(function()
+                                if customEventName then ev:FireServer(customEventName, customEventArg) else ev:FireServer("rep") end
+                            end)
+                        end
+                        task.wait(0.1)
+                    end
+                end)
+            end)
         end
-    end
-    return self:IsInMap(map)
-end
 
-function Teleport:MapOf(position)
-    local nearest, distance
-    for _, circle in AreasFolder:GetChildren() do
-        local away = (circle:GetPivot().Position - position).Magnitude
-        if not distance or away < distance then
-            nearest = circle
-            distance = away
-        end
-    end
-    if not nearest then
-        return "Beach"
-    end
-    local areaName = nearest:FindFirstChild("areaName")
-    local isExit = areaName and areaName.Value == "Beach"
-    return isExit and nearest:GetAttribute("MapId") or "Beach"
-end
+        autoEquipItem("Weight", "AutoWeight")
+        autoEquipItem("Pushups", "AutoPushups")
+        autoEquipItem("Handstands", "AutoHandstands")
+        autoEquipItem("Situps", "AutoSitups")
+        autoEquipItem("Punch", "AutoPunch", "punch", "rightHand")
 
-function Teleport:To(cframe, map)
-    map = map or self:MapOf(cframe.Position)
-    local isSeparate = map ~= "Beach" or self:ExitOf(CurrentMap.Value) ~= nil
-    if not self:IsInMap(map) and not self:TravelTo(map) and isSeparate then
-        return false
-    end
-    pcall(function()
-        LocalPlayer:RequestStreamAroundAsync(cframe.Position, GOTO.StreamSeconds)
-    end)
-    return self:MoveTo(cframe)
-end
+        local toolSettings = {
+            {"Punch", "attackTime", 0.35},
+            {"Ground Slam", "attackTime", 6},
+            {"Stomp", "attackTime", 7},
+            {"Handstands", "repTime", 1},
+            {"Pushups", "repTime", 1},
+            {"Weight", "repTime", 1},
+            {"Situps", "repTime", 1},
+        }
 
-function Teleport:Gyms()
-    local gyms = {}
-    for _, area in AreasFolder:GetChildren() do
-        local areaName = area:FindFirstChild("areaName")
-        local name = areaName and areaName.Value
-        if name and name ~= "Beach" then
-            local req = area:FindFirstChild("requiredAmount")
-            local ref = area:FindFirstChild("teleportPartRef")
-            table.insert(gyms, {
-                Title = area:GetAttribute("DisplayName") or splitWords(name),
-                Map = area:GetAttribute("MapId"),
-                Name = name,
-                Area = area,
-                Ref = ref and ref.Value or nil,
-                Needed = req and req.Value or 0,
-            })
-        end
-    end
-    table.sort(gyms, function(a, b)
-        if a.Needed ~= b.Needed then
-            return a.Needed < b.Needed
-        end
-        return a.Title < b.Title
-    end)
-    return gyms
-end
-
-function Teleport:ToGym(gym)
-    if gym.Ref and gym.Ref.Parent then
-        return self:To(CFrame.new(gym.Ref.Position + GOTO.GymHeight), gym.Map or "Beach")
-    end
-    return self:TravelTo(gym.Name)
-end
-
-local Destinations = {}
-local DropdownOptions = {}
-
-local function addDestination(name, action)
-    if not Destinations[name] then
-        table.insert(DropdownOptions, name)
-    end
-    Destinations[name] = action
-end
-
-for _, gym in Teleport:Gyms() do
-    addDestination(gym.Title, function()
-        Teleport:ToGym(gym)
-    end)
-end
-
-for _, island in GOTO.Islands do
-    addDestination(island.Title, function()
-        Teleport:To(CFrame.new(island.Position))
-    end)
-end
-
-addDestination("Enchant Machine", function()
-    Teleport:To(CFrame.new(GOTO.EnchantPos + GOTO.EnchantOffset))
-end)
-
-local SelectedPlace = DropdownOptions[1]
-
-local PlaceDropdown = PlacesTab:AddDropdown("Select Place", function(choice)
-    SelectedPlace = choice
-end)
-
-for _, option in DropdownOptions do
-    PlaceDropdown:Add(option)
-end
-
-PlacesTab:AddButton("Teleport", function()
-    local action = SelectedPlace and Destinations[SelectedPlace]
-    if action then
-        action()
-    end
-end)
-
-PlacesTab:AddLabel("Teleport to player")
-
-local Players = game:GetService("Players")
-local localPlayer = Players.LocalPlayer
-local selectedPlayer = nil
-
-local function formatPlayerLabel(p)
-    if p.DisplayName ~= p.Name then
-        return string.format("%s (@%s)", p.DisplayName, p.Name)
-    end
-    return p.Name
-end
-
-local function getPlayerFromLabel(label)
-    if not label then return nil end
-    local username = label:match("%(@(.-)%)$") or label
-    return Players:FindFirstChild(username)
-end
-
-local singleTargetDropdown = PlacesTab:AddDropdown("Select Player", function(selected)
-    selectedPlayer = getPlayerFromLabel(selected)
-end)
-
-local function refreshPlayers()
-    local list = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= localPlayer then
-            table.insert(list, formatPlayerLabel(plr))
-        end
-    end
-    singleTargetDropdown:Refresh(list)
-end
-
-refreshPlayers()
-
-Players.PlayerAdded:Connect(refreshPlayers)
-Players.PlayerRemoving:Connect(function(plr)
-    if selectedPlayer == plr then
-        selectedPlayer = nil
-    end
-    task.wait(0.1)
-    refreshPlayers()
-end)
-
-PlacesTab:AddButton("Teleport to Player", function()
-    if selectedPlayer and selectedPlayer.Character and selectedPlayer.Character:FindFirstChild("HumanoidRootPart") then
-        local localChar = localPlayer.Character
-        if localChar and localChar:FindFirstChild("HumanoidRootPart") then
-            local humanoid = localChar:FindFirstChildOfClass("Humanoid")
-            if humanoid and humanoid.Sit then
-                humanoid.Sit = false
+        AutoEquipTools:AddSwitch("Fast Tools", function(value)
+            _G.FastTools = value
+            local function applyVals(val)
+                for _, info in ipairs(toolSettings) do
+                    local tName, prop, normalVal = info[1], info[2], info[3]
+                    local targetVal = val and 0 or normalVal
+                    for _, container in ipairs({ LocalPlayer:FindFirstChild("Backpack"), LocalPlayer.Character }) do
+                        local tool = container and container:FindFirstChild(tName)
+                        local pObj = tool and tool:FindFirstChild(prop)
+                        if pObj then pObj.Value = targetVal end
+                        if val and container == LocalPlayer.Character and tool then
+                            pcall(function() tool:Activate() end)
+                        end
+                    end
+                end
             end
-            localChar.HumanoidRootPart.CFrame = selectedPlayer.Character.HumanoidRootPart.CFrame * CFrame.new(0, 0, 3)
+            if not value then applyVals(false); return end
+            task.spawn(function()
+                while _G.FastTools do
+                    applyVals(true)
+                    task.wait(0.05)
+                end
+            end)
+        end)
+    end
+
+    -- Gym Farms
+    do
+        local vim = game:GetService("VirtualInputManager")
+        local function setupFarm(folder, switchName, cframeData)
+            local active = false
+            folder:AddSwitch(switchName, function(state)
+                active = state
+                if not state then return end
+                task.spawn(function()
+                    while active do
+                        local char = LocalPlayer.Character
+                        if char and char.PrimaryPart then
+                            char:SetPrimaryPartCFrame(cframeData)
+                            pcall(function()
+                                vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                                task.wait()
+                                vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                                LocalPlayer.muscleEvent:FireServer("rep")
+                            end)
+                        end
+                        task.wait(0.1)
+                    end
+                end)
+            end)
         end
-    end
-end)
 
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
+        local fMK = Tab:AddFolder("Auto Farm Muscle King Gym")
+        setupFarm(fMK, "Auto Muscle King Bench", CFrame.new(-8591.50488, 50.5901375, -6043.19238, -0.669139445, -2.55843027e-08, 0.743136823, -2.22643166e-08, 1, 1.43800838e-08, -0.743136823, -6.92315316e-09, -0.669139445))
+        setupFarm(fMK, "Auto Muscle King Boulder", CFrame.new(-8943.35547, 17.7376099, -5690.3916, -0.999047935, -5.99515326e-10, 0.0436266288, -1.51912172e-09, 1, -2.10458655e-08, -0.0436266288, -2.10921023e-08, -0.999047935))
+        setupFarm(fMK, "Auto Muscle King Bar Lift", CFrame.new(-8773.96777, 17.7376099, -5667.83838, 0.999390841, 6.62388855e-09, -0.0348987281, -6.66035316e-09, 1, -9.28619293e-10, 0.0348987281, 1.16049148e-09, 0.999390841))
+        setupFarm(fMK, "Auto Muscle King Squat", CFrame.new(-8758.00977, 17.7376137, -6045.76709, -0.999656856, -4.75829198e-09, 0.0261946898, -5.3371183e-09, 1, -2.20271801e-08, -0.0261946898, -2.21594263e-08, -0.999656856))
 
-local LocalPlayer = Players.LocalPlayer
-local tab = window:AddTab("Killing")
+        local fJ = Tab:AddFolder("Auto Farm Jungle Gym")
+        setupFarm(fJ, "Auto Jungle Bench", CFrame.new(-8629.88086, 64.8842468, 1855.03467))
+        setupFarm(fJ, "Auto Jungle Boulder", CFrame.new(-8616.05859, 7.31659031, 2678.5752, 0.0457093716, 1.70323364e-08, 0.998954773, 1.19739639e-07, 1, -2.25291075e-08, -0.998954773, 1.20644273e-07, 0.0457093716))
+        setupFarm(fJ, "Auto Jungle Bar Lift", CFrame.new(-8678.05566, 14.5030098, 2089.25977))
+        setupFarm(fJ, "Auto Jungle Squat", CFrame.new(-8377.31934, 4.66914463, 2856.92114, 0.999961913, 1.56388271e-08, -0.00872652605, -1.58251829e-08, 1, -2.12861728e-08, 0.00872652605, 2.14234621e-08, 0.999961913))
 
-local TOOL_NAME = "Punch"
+        local fI = Tab:AddFolder("Auto Farm Industrial Gym")
+        setupFarm(fI, "Auto Industrial Bench", CFrame.new(-5014.51611, 115.208725, 4476.58594, -0.999575138, -4.37821654e-08, 0.0291465465, -4.3081716e-08, 1, 2.46598688e-08, -0.0291465465, 2.33937101e-08, -0.999575138))
+        setupFarm(fI, "Auto Industrial Boulder", CFrame.new(-5458.48438, 60.9902954, 5232.47803, 0.0101241013, -1.71823249e-08, 0.99994874, -4.081814e-08, 1, 1.75964736e-08, -0.99994874, -4.09941947e-08, 0.0101241013))
+        setupFarm(fI, "Auto Industrial Bar Lift", CFrame.new(-5492.37158, 58.3428535, 4643.16602, 0.0436159857, 4.01579143e-08, 0.999048352, 1.37346747e-08, 1, -4.07957863e-08, -0.999048352, 1.55009534e-08, 0.0436159857))
+        setupFarm(fI, "Auto Industrial Squat", CFrame.new(-5219.06494, 58.3428574, 5413.42725, 0.999914527, -3.62760821e-09, -0.0130761229, 2.43159137e-09, 1, -9.14816027e-08, 0.0130761229, 9.144199e-08, 0.999914527))
 
-local PUNCH = {
-    Reach = 18,
-    Resend = 0.05,
-}
-
-local HUNT = {
-    KillHeight = 1000,
-    BrawlHeight = 12,
-    DrawNearSeconds = 0.2,
-    LingerSeconds = 6,
-}
-
-local PEACEFUL_MAPS = {
-    ["Christmas Map"] = true,
-    ["Trade Plaza"] = true,
-}
-
-local Combat = {
-    Whitelist = {}, -- [userId] = true
-    KillList = {},  -- [userId] = true
-    Friends = setmetatable({}, { __mode = "k" }),
-    Radius = 50,
-    ProtectFriends = false,
-    SkipProtected = true,
-    ShowRing = true,
-    KilledAt = -math.huge,
-    Target = nil,
-    PlaceCFrame = nil,
-    HoverPosition = nil,
-    HeldTool = nil,
-    CameraAnchor = nil,
-    Ring = nil,
-    RingConn = nil,
-    ActiveMode = nil,
-}
-
-local equipConnections = {}
-local playerConnections = {}
-local spyConnections = {}
-local combatRunning = false
-local switchingModes = false
-
-local spyTargetUserId = nil
-local spyTargetLabel = nil
-local spyEnabled = false
-local spySwitch, killAllSwitch, killListSwitch, auraSwitch
-
-local labelToUserId = {}
-local userIdToName = {}
-local userIdToLabel = {}
-
-local function disconnectAll(list)
-    for i = #list, 1, -1 do
-        local conn = list[i]
-        if conn and conn.Disconnect then
-            conn:Disconnect()
-        end
-        list[i] = nil
+        local fZ = Tab:AddFolder("Auto Farm Zero Degrees Gym")
+        setupFarm(fZ, "Auto Zero Deegrees Bench", CFrame.new(-4893.67, 103.81, 10136.41))
+        setupFarm(fZ, "Auto Zero Deegrees Boulder", CFrame.new(-5338.53, 46.94, 10910.00))
+        setupFarm(fZ, "Auto Zero Deegrees Bar Lift", CFrame.new(-5369.65, 46.94, 10323.81))
+        setupFarm(fZ, "Auto Zero Deegrees Squat", CFrame.new(-5101.27, 46.94, 11101.26))
     end
 end
 
-local function formatPlayerLabel(plr)
-    return string.format("%s (@%s)", plr.DisplayName, plr.Name)
-end
+-- ==========================================
+-- FAST REBIRTHS TAB
+-- ==========================================
+do
+    local Tab = window:AddTab("Fast Rebirths")
+    local fastRebirth, repMultiplier, runToken = false, 10, 0
+    local startRebirths, accumulatedElapsed, lastResumeTime, trackerInitialized = nil, 0, nil, false
 
-local function resolveUserId(selection)
-    if not selection then return nil end
-    if type(selection) == "number" then
-        return selection
-    end
-    if labelToUserId[selection] then
-        return labelToUserId[selection]
-    end
-    local atUser = tostring(selection):match("@([%w_]+)")
-    if atUser then
-        local plr = Players:FindFirstChild(atUser)
-        if plr then return plr.UserId end
-    end
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr.Name == selection or plr.DisplayName == selection then
-            return plr.UserId
-        end
-    end
-    return nil
-end
-
-local function getDisplayNameForUserId(userId)
-    local plr = Players:GetPlayerByUserId(userId)
-    if plr then
-        return string.format("%s (%d)", plr.Name, userId)
-    end
-    if userIdToName[userId] then
-        return string.format("%s (%d)", userIdToName[userId], userId)
-    end
-    return tostring(userId)
-end
-
-local function getCharacterParts(plr)
-    local char = plr and plr.Character
-    if not char then return nil, nil, nil end
-    return char, char:FindFirstChildOfClass("Humanoid"), char:FindFirstChild("HumanoidRootPart")
-end
-
-local function getMyCharacterParts()
-    local char, humanoid, root = getCharacterParts(LocalPlayer)
-    if not char or not humanoid or not root or humanoid.Health <= 0 then
-        return nil, nil, nil
-    end
-    return char, humanoid, root
-end
-
-local function restoreOwnCamera()
-    local cam = workspace.CurrentCamera
-    local _, humanoid = getMyCharacterParts()
-    if cam then
-        cam.CameraType = Enum.CameraType.Custom
-        if humanoid then
-            cam.CameraSubject = humanoid
-        end
-    end
-end
-
-local function clearCameraAnchor()
-    if Combat.CameraAnchor then
-        Combat.CameraAnchor:Destroy()
-        Combat.CameraAnchor = nil
-    end
-end
-
-local function lockCameraToSavedPosition()
-    if spyEnabled or not Combat.PlaceCFrame then return end
-
-    if not Combat.CameraAnchor or not Combat.CameraAnchor.Parent then
-        local part = Instance.new("Part")
-        part.Name = "OriginCamAnchor"
-        part.Size = Vector3.new(1, 1, 1)
-        part.Transparency = 1
-        part.Anchored = true
-        part.CanCollide = false
-        part.CanQuery = false
-        part.CanTouch = false
-        part.Parent = workspace
-        Combat.CameraAnchor = part
-    end
-
-    Combat.CameraAnchor.CFrame = Combat.PlaceCFrame * CFrame.new(0, 1.5, 0)
-
-    local cam = workspace.CurrentCamera
-    if cam then
-        cam.CameraType = Enum.CameraType.Custom
-        cam.CameraSubject = Combat.CameraAnchor
-    end
-end
-
-local function applySpySubject()
-    if not spyEnabled or not spyTargetUserId or spyTargetUserId == LocalPlayer.UserId then return end
-    local target = Players:GetPlayerByUserId(spyTargetUserId)
-    local _, humanoid, root = getCharacterParts(target)
-    local subject = humanoid or root
-    local cam = workspace.CurrentCamera
-    if cam and subject then
-        cam.CameraType = Enum.CameraType.Custom
-        cam.CameraSubject = subject
-    end
-end
-
-local function setSpyEnabled(enabled)
-    spyEnabled = enabled
-    disconnectAll(spyConnections)
-
-    if not enabled then
-        if Combat.ActiveMode and Combat.PlaceCFrame then
-            lockCameraToSavedPosition()
-        else
-            clearCameraAnchor()
-            restoreOwnCamera()
-        end
-        return
-    end
-
-    applySpySubject()
-
-    local target = spyTargetUserId and Players:GetPlayerByUserId(spyTargetUserId)
-    if target and target ~= LocalPlayer then
-        table.insert(spyConnections, target.CharacterAdded:Connect(function(char)
-            char:WaitForChild("Humanoid", 5)
-            if spyEnabled and spyTargetUserId == target.UserId then
-                applySpySubject()
-            end
-        end))
-    end
-
-    table.insert(spyConnections, LocalPlayer.CharacterAdded:Connect(function()
-        if spyEnabled then
-            task.defer(applySpySubject)
-        end
-    end))
-end
-
-function Combat:Center()
-    if self.PlaceCFrame then
-        return self.PlaceCFrame.Position
-    end
-    local _, _, myRoot = getMyCharacterParts()
-    return myRoot and myRoot.Position or Vector3.zero
-end
-
-function Combat:UpdateRing()
-    if not self.Ring then return end
-    local _, humanoid, myRoot = getMyCharacterParts()
-    local isShown = humanoid ~= nil and myRoot ~= nil
-    self.Ring.Visible = isShown
-    if not isShown then return end
-
-    local height = humanoid.HipHeight + myRoot.Size.Y / 2 - 0.2
-    self.Ring.CFrame = CFrame.new(self:Center() - Vector3.yAxis * height) * CFrame.Angles(math.pi / 2, 0, 0)
-    self.Ring.Radius = self.Radius
-end
-
-function Combat:SetRing(enabled)
-    if self.RingConn then
-        self.RingConn:Disconnect()
-        self.RingConn = nil
-    end
-    if self.Ring then
-        self.Ring:Destroy()
-        self.Ring = nil
-    end
-    if not enabled then return end
-
-    local ring = Instance.new("CylinderHandleAdornment")
-    ring.Name = "SilenceRing"
-    ring.Adornee = workspace.Terrain
-    ring.Color3 = Color3.fromRGB(255, 60, 60)
-    ring.Transparency = 0.35
-    ring.Height = 0.1
-    ring.Radius = self.Radius
-    ring.Parent = LocalPlayer:FindFirstChildOfClass("PlayerGui") or workspace
-    self.Ring = ring
-
-    self.RingConn = RunService.Heartbeat:Connect(function()
-        self:UpdateRing()
-    end)
-end
-
-function Combat:RefreshRing()
-    self:SetRing(self.ShowRing and self.ActiveMode == "aura")
-end
-
-function Combat:IsProtected(plr)
-    if not plr or plr == LocalPlayer then return true end
-    if self.ActiveMode ~= "killList" then
-        if self.Whitelist[plr.UserId] then return true end
-        if self.ProtectFriends and self.Friends[plr] == true then return true end
-    end
-    return false
-end
-
-function Combat:HasSpawnProtection(char)
-    if not self.SkipProtected or not char then return false end
-    local protectedUntil = char:GetAttribute("SpawnProtectedUntil")
-    return type(protectedUntil) == "number" and workspace:GetServerTimeNow() < protectedUntil
-end
-
-local function isInBrawl(char)
-    return char ~= nil and char:GetAttribute("LastMapCFrame") ~= nil
-end
-
-local function isFightingBrawl(char)
-    return char ~= nil and char:GetAttribute("InBattle") == true
-end
-
-function Combat:IsReachable(plr, char)
-    if not char or char:GetAttribute("IsRebirthing") then return false end
-    local myMap = LocalPlayer:FindFirstChild("currentMap")
-    local theirMap = plr:FindFirstChild("currentMap")
-    if (myMap and PEACEFUL_MAPS[myMap.Value]) or (theirMap and PEACEFUL_MAPS[theirMap.Value]) then
-        return false
-    end
-    local myChar = LocalPlayer.Character
-    if myChar and isInBrawl(myChar) then
-        return isFightingBrawl(myChar) and isFightingBrawl(char)
-    end
-    return not isInBrawl(char)
-end
-
-function Combat:Assess(plr)
-    if plr == LocalPlayer or self:IsProtected(plr) then return nil end
-
-    local char, humanoid, root = getCharacterParts(plr)
-    if not char or not humanoid or not root or humanoid.Health <= 0 then return nil end
-    if self:HasSpawnProtection(char) or not self:IsReachable(plr, char) then return nil end
-
-    local protectedUntil = char:GetAttribute("SpawnProtectedUntil") or 0
-    local waitSeconds = math.max(protectedUntil - workspace:GetServerTimeNow(), 0)
-
-    return {
-        Player = plr,
-        Character = char,
-        Humanoid = humanoid,
-        Root = root,
-        Wait = waitSeconds,
+    local grindingPets = {
+        "Frosted Cookie Fox", "Glacier Wyrm", "Chainfang Wyvern", "Peppermint Griffin",
+        "Winter Seraph", "Swift Samurai", "Omega Overlord", "Inferno Drake",
+        "Common Boss Pet", "Rare Boss Pet", "Epic Boss Pet", "Rainbow Boss Pet",
+        "Legendary Boss Pet", "Mythic Boss Pet",
     }
-end
+    local rebirthPets = {
+        "Tribal Overlord", "Titanium Hydra", "Eclipse Devourer", "Celestial Polaris Kitsune",
+    }
 
-function Combat:AcceptsTarget(target)
-    if self.ActiveMode == "killList" then
-        return self.KillList[target.Player.UserId] == true
-    end
-    if self.ActiveMode == "aura" then
-        local _, _, myRoot = getMyCharacterParts()
-        if not myRoot then return false end
-        return (target.Root.Position - self:Center()).Magnitude <= self.Radius
-    end
-    return true
-end
+    local labels = {
+        cur = Tab:AddLabel("Current Rebirths: 0"),
+        gain = Tab:AddLabel("Gained Rebirths: 0"),
+        min = Tab:AddLabel("Rebirths / Minute: 0"),
+        hr = Tab:AddLabel("Rebirths / Hour: 0"),
+        day = Tab:AddLabel("Rebirths / Day: 0"),
+        wk = Tab:AddLabel("Rebirths / Week: 0"),
+        mo = Tab:AddLabel("Rebirths / Month: 0"),
+        el = Tab:AddLabel("Time Elapsed: 00:00:00"),
+    }
 
-function Combat:PickTarget()
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot then return nil end
+    local function refreshTracker()
+        local ls = LocalPlayer:FindFirstChild("leaderstats")
+        local rebStat = ls and ls:FindFirstChild("Rebirths")
+        local cur = rebStat and rebStat.Value or 0
+        if not trackerInitialized then startRebirths, trackerInitialized = cur, true end
+        local gained = math.max(0, cur - (startRebirths or cur))
+        local elapsed = accumulatedElapsed + ((fastRebirth and lastResumeTime) and math.max(0, os.clock() - lastResumeTime) or 0)
+        local perMin = elapsed > 0 and ((gained / elapsed) * 60) or 0
+        local perHr = perMin * 60
+        local perDay = perHr * 24
 
-    local origin = (self.ActiveMode == "aura") and self:Center() or myRoot.Position
-    local best, bestDist = nil, math.huge
-    for _, plr in ipairs(Players:GetPlayers()) do
-        local target = self:Assess(plr)
-        if target and self:AcceptsTarget(target) then
-            local dist = (target.Root.Position - origin).Magnitude
-            if dist < bestDist then
-                best = target
-                bestDist = dist
-            end
-        end
-    end
-    return best
-end
-
-function Combat:HoverPlace(targetRoot)
-    local height = isFightingBrawl(LocalPlayer.Character) and HUNT.BrawlHeight or HUNT.KillHeight
-    return targetRoot.Position + Vector3.yAxis * height
-end
-
-function Combat:Hover(position)
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot then return end
-    self.HoverPosition = position
-    myRoot.CFrame = CFrame.new(position)
-    myRoot.AssemblyLinearVelocity = Vector3.zero
-    myRoot.AssemblyAngularVelocity = Vector3.zero
-end
-
-function Combat:IsInReach(targetRoot)
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot or not targetRoot then return false end
-    local offset = targetRoot.Position - myRoot.Position
-    return Vector3.new(offset.X, 0, offset.Z).Magnitude <= PUNCH.Reach
-end
-
-function Combat:IsFightable(target)
-    local _, _, myRoot = getMyCharacterParts()
-    if not myRoot or not target then return false end
-
-    local char = target.Player and target.Player.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if not char or not hum or not root or hum.Health <= 0 then
-        return false
-    end
-
-    target.Character = char
-    target.Humanoid = hum
-    target.Root = root
-
-    if self.ActiveMode == "killList" and not self.KillList[target.Player.UserId] then
-        return false
-    end
-    if self.ActiveMode == "aura" and (root.Position - self:Center()).Magnitude > self.Radius then
-        return false
-    end
-    return not self:IsProtected(target.Player) and self:IsReachable(target.Player, char)
-end
-
-function Combat:RememberTool()
-    local char = LocalPlayer.Character
-    if self.HeldTool == nil and char then
-        self.HeldTool = char:FindFirstChildOfClass("Tool") or false
-    end
-end
-
-function Combat:EquipPunch()
-    local char, humanoid = getMyCharacterParts()
-    if not char or not humanoid or char:FindFirstChild(TOOL_NAME) then return end
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    local tool = backpack and backpack:FindFirstChild(TOOL_NAME)
-    if tool then
-        pcall(function() humanoid:EquipTool(tool) end)
-    end
-end
-
-function Combat:RestoreTool()
-    if self.HeldTool == nil then return end
-    local tool = self.HeldTool
-    self.HeldTool = nil
-    local char, humanoid = getMyCharacterParts()
-    local backpack = LocalPlayer:FindFirstChild("Backpack")
-    if tool and tool ~= false and tool.Parent == backpack and char and humanoid then
-        pcall(function() humanoid:EquipTool(tool) end)
-    end
-end
-
-function Combat:Punch(targetRoot)
-    self:EquipPunch()
-    local ev = LocalPlayer:FindFirstChild("muscleEvent")
-    if ev then
-        pcall(function()
-            ev:FireServer("punch", "rightHand")
-            ev:FireServer("punch", "leftHand")
-        end)
-    end
-    local char = LocalPlayer.Character
-    local tool = char and char:FindFirstChild(TOOL_NAME)
-    local handle = tool and (tool:FindFirstChild("Handle") or char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm"))
-    if handle and targetRoot and firetouchinterest then
-        pcall(function()
-            firetouchinterest(handle, targetRoot, 0)
-            firetouchinterest(handle, targetRoot, 1)
-        end)
-    end
-end
-
-function Combat:Depart()
-    local _, _, myRoot = getMyCharacterParts()
-    if myRoot and not self.PlaceCFrame then
-        self.PlaceCFrame = myRoot.CFrame
-    end
-    lockCameraToSavedPosition()
-end
-
-function Combat:Return()
-    local place = self.PlaceCFrame
-    self.PlaceCFrame = nil
-    self.HoverPosition = nil
-    local _, _, myRoot = getMyCharacterParts()
-    if place and myRoot then
-        myRoot.CFrame = place
-        myRoot.AssemblyLinearVelocity = Vector3.zero
-        myRoot.AssemblyAngularVelocity = Vector3.zero
-    end
-    clearCameraAnchor()
-    if not spyEnabled then
-        restoreOwnCamera()
-    end
-end
-
-function Combat:Fight(target, staysClose)
-    self:RememberTool()
-    self.Target = target
-    local punchAt = 0
-
-    while self.ActiveMode ~= nil and self:IsFightable(target) do
-        local now = os.clock()
-
-        if not staysClose then
-            self:Hover(self:HoverPlace(target.Root))
-        elseif not self:IsInReach(target.Root) then
-            break
-        end
-
-        lockCameraToSavedPosition()
-
-        if now >= punchAt then
-            punchAt = now + PUNCH.Resend
-            self:Punch(target.Root)
-        end
-
-        RunService.Heartbeat:Wait()
-    end
-
-    if target.Humanoid and target.Humanoid.Health <= 0 then
-        self.KilledAt = os.clock()
-    end
-    self.Target = nil
-end
-
-local function stopCombat(shouldReturn)
-    Combat.ActiveMode = nil
-    Combat.Target = nil
-    combatRunning = false
-    Combat:RefreshRing()
-    disconnectAll(equipConnections)
-    Combat:RestoreTool()
-    if shouldReturn then
-        Combat:Return()
-    else
-        Combat.PlaceCFrame = nil
-        Combat.HoverPosition = nil
-        clearCameraAnchor()
-        if not spyEnabled then
-            restoreOwnCamera()
-        end
-    end
-end
-
-local function startCombat(mode)
-    stopCombat(false)
-    Combat.ActiveMode = mode
-    combatRunning = true
-    Combat:RefreshRing()
-
-    local _, _, startRoot = getMyCharacterParts()
-    if startRoot then
-        Combat.PlaceCFrame = startRoot.CFrame
-        lockCameraToSavedPosition()
+        labels.cur.Text = "Current Rebirths: " .. formatCommaNumber(cur)
+        labels.gain.Text = "Gained Rebirths: +" .. formatCommaNumber(gained)
+        labels.min.Text = "Rebirths / Minute: " .. formatCommaNumber(perMin)
+        labels.hr.Text = "Rebirths / Hour: " .. formatCommaNumber(perHr)
+        labels.day.Text = "Rebirths / Day: " .. formatCommaNumber(perDay)
+        labels.wk.Text = "Rebirths / Week: " .. formatCommaNumber(perDay * 7)
+        labels.mo.Text = "Rebirths / Month: " .. formatCommaNumber(perDay * 30)
+        labels.el.Text = "Time Elapsed: " .. formatHMS(elapsed)
     end
 
     task.spawn(function()
-        while combatRunning and Combat.ActiveMode == mode do
-            local target = Combat:PickTarget()
+        while true do
+            pcall(refreshTracker)
+            task.wait(0.5)
+        end
+    end)
 
-            if not target then
-                local canLinger = mode ~= "aura" and Combat.PlaceCFrame ~= nil and (os.clock() - Combat.KilledAt) < HUNT.LingerSeconds
-                if canLinger then
-                    if Combat.HoverPosition then
-                        Combat:Hover(Combat.HoverPosition)
+    local function swapPets(list)
+        local rEv = ReplicatedStorage:FindFirstChild("rEvents")
+        local eqRemote = rEv and rEv:FindFirstChild("equipPetEvent")
+        local pf = LocalPlayer:FindFirstChild("petsFolder")
+        if not eqRemote or not pf then return end
+        for _, folder in ipairs(pf:GetChildren()) do
+            if folder:IsA("Folder") then
+                for _, pet in ipairs(folder:GetChildren()) do
+                    pcall(function() eqRemote:FireServer("unequipPet", pet) end)
+                end
+            end
+        end
+        if not list then return end
+        task.wait(0.1)
+        for _, targetName in ipairs(list) do
+            local low = targetName:lower()
+            for _, folder in ipairs(pf:GetChildren()) do
+                if folder:IsA("Folder") then
+                    for _, pet in ipairs(folder:GetChildren()) do
+                        if pet.Name:lower():find(low, 1, true) then
+                            pcall(function() eqRemote:FireServer("equipPet", pet) end)
+                            task.wait(0.05)
+                        end
                     end
-                    lockCameraToSavedPosition()
-                elseif Combat.PlaceCFrame then
-                    Combat:Return()
+                end
+            end
+        end
+    end
+
+    Tab:AddSwitch("Fast Rebirth", function(state)
+        if not state then
+            runToken += 1
+            if fastRebirth and lastResumeTime then
+                accumulatedElapsed += math.max(0, os.clock() - lastResumeTime)
+                lastResumeTime = nil
+            end
+            fastRebirth = false
+            refreshTracker()
+            return
+        end
+        if fastRebirth then return end
+        fastRebirth = true
+        runToken += 1
+        local token = runToken
+        lastResumeTime = os.clock()
+
+        task.spawn(function()
+            while fastRebirth and runToken == token do
+                local ev = LocalPlayer:FindFirstChild("muscleEvent")
+                local seat = Workspace:FindFirstChild("machinesFolder")
+                seat = seat and seat:FindFirstChild("Deadlift") and seat.Deadlift:FindFirstChild("interactSeat")
+                if ev then
+                    pcall(function()
+                        for _ = 1, repMultiplier do
+                            if seat then ev:FireServer("rep", seat) else ev:FireServer("rep") end
+                        end
+                    end)
                 end
                 RunService.Heartbeat:Wait()
-            else
-                Combat:Depart()
+            end
+        end)
 
-                if mode == "aura" then
-                    local staysClose = Combat:IsInReach(target.Root)
-                    Combat:Fight(target, staysClose)
+        task.spawn(function()
+            while fastRebirth and runToken == token do
+                local ls = LocalPlayer:FindFirstChild("leaderstats")
+                local rebStat = ls and ls:FindFirstChild("Rebirths")
+                local strStat = ls and ls:FindFirstChild("Strength")
+                if not rebStat or not strStat then task.wait(0.1); continue end
+
+                local req = 10000 + (5000 * rebStat.Value)
+                local ult = LocalPlayer:FindFirstChild("ultimatesFolder")
+                local gr = ult and ult:FindFirstChild("Golden Rebirth")
+                if gr and typeof(gr.Value) == "number" then
+                    req = math.floor(req * (1 - math.clamp(gr.Value, 0, 8) * 0.1))
+                end
+
+                swapPets(grindingPets)
+                while fastRebirth and runToken == token and strStat.Value < req do task.wait(0.1) end
+                if not fastRebirth or runToken ~= token then break end
+
+                swapPets(rebirthPets)
+                task.wait(0.1)
+                local startVal, attempts = rebStat.Value, 0
+                local rEv = ReplicatedStorage:FindFirstChild("rEvents")
+                local remote = rEv and rEv:FindFirstChild("rebirthRemote")
+                repeat
+                    if remote then
+                        pcall(function()
+                            if remote:IsA("RemoteFunction") then remote:InvokeServer("rebirthRequest")
+                            elseif remote:IsA("RemoteEvent") then remote:FireServer("rebirthRequest") end
+                        end)
+                    end
+                    attempts += 1
+                    task.wait(0.1)
+                until rebStat.Value > startVal or attempts >= 40 or not fastRebirth or runToken ~= token
+            end
+        end)
+    end)
+
+    Tab:AddButton("Reset Calculations", function()
+        local rebStat = LocalPlayer:FindFirstChild("leaderstats") and LocalPlayer.leaderstats:FindFirstChild("Rebirths")
+        startRebirths = rebStat and rebStat.Value or 0
+        accumulatedElapsed = 0
+        lastResumeTime = fastRebirth and os.clock() or nil
+        trackerInitialized = true
+        refreshTracker()
+    end)
+
+    Tab:AddButton("Zero Degrees Bar Lift", function()
+        local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp then hrp.CFrame = CFrame.new(-5380.54, 46.94, 10324.57) end
+        task.spawn(function()
+            task.wait(0.15)
+            local vim = game:GetService("VirtualInputManager")
+            for _ = 1, 10 do
+                local triggered = false
+                for _, obj in ipairs(Workspace:GetDescendants()) do
+                    if obj:IsA("ProximityPrompt") and obj.Enabled then
+                        local parent = obj.Parent
+                        local pos = parent and (parent:IsA("BasePart") and parent.Position or (parent:IsA("Model") and parent:GetPivot().Position))
+                        if pos and hrp and (hrp.Position - pos).Magnitude <= (obj.MaxActivationDistance + 8) then
+                            pcall(function() fireproximityprompt(obj); triggered = true end)
+                        end
+                    end
+                end
+                if not triggered and vim then
+                    pcall(function()
+                        vim:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                        task.wait(0.03)
+                        vim:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                    end)
+                end
+                task.wait(0.5)
+            end
+        end)
+    end)
+end
+
+-- ==========================================
+-- FAST STRENGTH TAB
+-- ==========================================
+do
+    local Tab = window:AddTab("Fast Strength")
+    getgenv().ThreadCount = getgenv().ThreadCount or 1
+    getgenv().isGrinding = getgenv().isGrinding or false
+
+    local startStr, accElapsed, lastResume, init = nil, 0, nil, false
+    local sLabels = {
+        cur = Tab:AddLabel("Current Strength: 0"),
+        gain = Tab:AddLabel("Gained Strength: 0"),
+        min = Tab:AddLabel("Strength / Minute: 0"),
+        hr = Tab:AddLabel("Strength / Hour: 0"),
+        day = Tab:AddLabel("Strength / Day: 0"),
+        wk = Tab:AddLabel("Strength / Week: 0"),
+        mo = Tab:AddLabel("Strength / Month: 0"),
+        el = Tab:AddLabel("Time Elapsed: 00:00:00"),
+    }
+
+    local function refreshStr()
+        local sStat = LocalPlayer:FindFirstChild("leaderstats") and LocalPlayer.leaderstats:FindFirstChild("Strength")
+        local cur = sStat and sStat.Value or 0
+        if not init then startStr, init = cur, true end
+        local gained = math.max(0, cur - (startStr or cur))
+        local elapsed = accElapsed + ((getgenv().isGrinding and lastResume) and math.max(0, tick() - lastResume) or 0)
+        local perMin = elapsed > 0 and ((gained / elapsed) * 60) or 0
+        local perHr = perMin * 60
+        local perDay = perHr * 24
+
+        sLabels.cur.Text = "Current Strength: " .. formatShortNumber(cur)
+        sLabels.gain.Text = "Gained Strength: +" .. formatShortNumber(gained)
+        sLabels.min.Text = "Strength / Minute: " .. formatShortNumber(perMin)
+        sLabels.hr.Text = "Strength / Hour: " .. formatShortNumber(perHr)
+        sLabels.day.Text = "Strength / Day: " .. formatShortNumber(perDay)
+        sLabels.wk.Text = "Strength / Week: " .. formatShortNumber(perDay * 7)
+        sLabels.mo.Text = "Strength / Month: " .. formatShortNumber(perDay * 30)
+        sLabels.el.Text = "Time Elapsed: " .. formatHMS(elapsed)
+    end
+
+    task.spawn(function()
+        while true do
+            pcall(refreshStr)
+            task.wait(0.5)
+        end
+    end)
+
+    Tab:AddTextBox("Enter Rep Speed", function(txt)
+        local n = tonumber(txt)
+        if n and n > 0 then getgenv().ThreadCount = math.floor(n) end
+    end)
+
+    Tab:AddSwitch("Start Gaining Strength", function(state)
+        local was = getgenv().isGrinding
+        if not state and was then
+            if lastResume then accElapsed += math.max(0, tick() - lastResume); lastResume = nil end
+            getgenv().isGrinding = false
+            refreshStr()
+            return
+        end
+        getgenv().isGrinding = state
+        if not state then return end
+        if not was then
+            local sStat = LocalPlayer:FindFirstChild("leaderstats") and LocalPlayer.leaderstats:FindFirstChild("Strength")
+            if not init and sStat then startStr, init = sStat.Value, true end
+            lastResume = tick()
+        end
+        local ev = LocalPlayer:WaitForChild("muscleEvent")
+        for _ = 1, getgenv().ThreadCount do
+            task.spawn(function()
+                while getgenv().isGrinding do
+                    pcall(function() ev:FireServer("rep") end)
+                    task.wait(0.01)
+                end
+            end)
+        end
+    end)
+
+    Tab:AddButton("Reset Calculations", function()
+        local sStat = LocalPlayer:FindFirstChild("leaderstats") and LocalPlayer.leaderstats:FindFirstChild("Strength")
+        startStr = sStat and sStat.Value or 0
+        accElapsed = 0
+        lastResume = getgenv().isGrinding and tick() or nil
+        init = true
+        refreshStr()
+    end)
+end
+
+-- ==========================================
+-- TELEPORT TAB
+-- ==========================================
+do
+    local PlacesTab = window:AddTab("Teleport")
+    local Events = ReplicatedStorage:WaitForChild("rEvents")
+    local MachineInUse = LocalPlayer:WaitForChild("machineInUse")
+    local CurrentMap = LocalPlayer:WaitForChild("currentMap")
+    local AreasFolder = Workspace:WaitForChild("areaCircles")
+
+    local Islands = {
+        { Title = "Main Island", Pos = Vector3.new(16, 9, 133.8) },
+        { Title = "Beach", Pos = Vector3.new(-8, 9, -169) },
+        { Title = "Tiny Island", Pos = Vector3.new(-37, 9.2, 1919) },
+        { Title = "Brawl Lava", Pos = Vector3.new(4471, 119.2, -8836) },
+        { Title = "Brawl Desert", Pos = Vector3.new(960, 17.23, -7398) },
+        { Title = "Brawl Regular", Pos = Vector3.new(-1849, 17.23, -6335) },
+    }
+
+    local function moveTo(cf)
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not hum or not root or hum.Health <= 0 then return false end
+        if MachineInUse.Value then
+            if hum.SeatPart then hum.Sit = false; hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            else pcall(function() Events.machineInteractRemote:InvokeServer("leaveMachine") end) end
+            waitUntil(1, function() return MachineInUse.Value == nil end)
+        end
+        root.CFrame = cf
+        root.AssemblyLinearVelocity, root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+        return true
+    end
+
+    local Destinations, DropdownOptions = {}, {}
+    local function addDest(name, fn)
+        if not Destinations[name] then table.insert(DropdownOptions, name) end
+        Destinations[name] = fn
+    end
+
+    for _, area in ipairs(AreasFolder:GetChildren()) do
+        local areaName = area:FindFirstChild("areaName")
+        if areaName and areaName.Value ~= "Beach" then
+            local title = area:GetAttribute("DisplayName") or splitWords(areaName.Value)
+            local ref = area:FindFirstChild("teleportPartRef")
+            addDest(title, function()
+                pcall(function() LocalPlayer:RequestStreamAroundAsync(area:GetPivot().Position, 5) end)
+                if ref and ref.Value and ref.Value.Parent then
+                    moveTo(CFrame.new(ref.Value.Position + Vector3.yAxis * 4))
                 else
-                    if target.Wait > HUNT.DrawNearSeconds then
-                        Combat:Hover(Combat:HoverPlace(target.Root))
-                        lockCameraToSavedPosition()
-                        RunService.Heartbeat:Wait()
-                    else
-                        Combat:Fight(target, false)
+                    pcall(function() Events.areaTravelRemote:InvokeServer("travelToArea", area) end)
+                end
+            end)
+        end
+    end
+    for _, isl in ipairs(Islands) do
+        addDest(isl.Title, function() moveTo(CFrame.new(isl.Pos)) end)
+    end
+    addDest("Enchant Machine", function() moveTo(CFrame.new(Vector3.new(71, 11, 420.6) + Vector3.new(0, 3, 14))) end)
+
+    local selectedPlace = DropdownOptions[1]
+    local placeDD = PlacesTab:AddDropdown("Select Place", function(choice) selectedPlace = choice end)
+    for _, opt in ipairs(DropdownOptions) do placeDD:Add(opt) end
+    PlacesTab:AddButton("Teleport", function() if selectedPlace and Destinations[selectedPlace] then Destinations[selectedPlace]() end end)
+
+    PlacesTab:AddLabel("Teleport to player")
+    local selectedPlayer, labelToPlr = nil, {}
+    local playerDD = PlacesTab:AddDropdown("Select Player", function(sel) selectedPlayer = labelToPlr[sel] end)
+
+    local function refreshPlrs()
+        local list = {}
+        table.clear(labelToPlr)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                local lbl = plr.DisplayName ~= plr.Name and string.format("%s (@%s)", plr.DisplayName, plr.Name) or plr.Name
+                table.insert(list, lbl)
+                labelToPlr[lbl] = plr
+            end
+        end
+        playerDD:Refresh(list)
+    end
+    refreshPlrs()
+    Players.PlayerAdded:Connect(refreshPlrs)
+    Players.PlayerRemoving:Connect(function(plr) if selectedPlayer == plr then selectedPlayer = nil end; task.wait(0.1); refreshPlrs() end)
+
+    PlacesTab:AddButton("Teleport to Player", function()
+        local tRoot = selectedPlayer and selectedPlayer.Character and selectedPlayer.Character:FindFirstChild("HumanoidRootPart")
+        local mRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if tRoot and mRoot then moveTo(tRoot.CFrame * CFrame.new(0, 0, 3)) end
+    end)
+end
+
+-- ==========================================
+-- KILLING TAB (UserId-based dropdowns)
+-- ==========================================
+do
+    local tab = window:AddTab("Killing")
+    local PEACEFUL_MAPS = { ["Christmas Map"] = true, ["Trade Plaza"] = true }
+    local Combat = {
+        Whitelist = {}, KillList = {}, Friends = setmetatable({}, { __mode = "k" }),
+        Radius = 50, ProtectFriends = false, SkipProtected = true, ShowRing = true,
+        KilledAt = -math.huge, Target = nil, PlaceCFrame = nil, HoverPosition = nil,
+        HeldTool = nil, CameraAnchor = nil, Ring = nil, RingConn = nil, ActiveMode = nil,
+    }
+
+    local playerConnections, spyConnections = {}, {}
+    local combatRunning, switchingModes = false, false
+    local spyTargetUserId, spyEnabled = nil, false
+    local spySwitch, killAllSwitch, killListSwitch, auraSwitch
+    local labelToUserId, userIdToName = {}, {}
+
+    local function disconnectAll(list)
+        for i = #list, 1, -1 do
+            if list[i] and list[i].Disconnect then list[i]:Disconnect() end
+            list[i] = nil
+        end
+    end
+
+    local function fmtPlr(plr) return string.format("%s (@%s)", plr.DisplayName, plr.Name) end
+
+    local function resolveUserId(sel)
+        if not sel then return nil end
+        if type(sel) == "number" then return sel end
+        if labelToUserId[sel] then return labelToUserId[sel] end
+        local at = tostring(sel):match("@([%w_]+)")
+        if at then local p = Players:FindFirstChild(at); if p then return p.UserId end end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Name == sel or p.DisplayName == sel then return p.UserId end
+        end
+    end
+
+    local function getParts(plr)
+        local c = plr and plr.Character
+        return c, c and c:FindFirstChildOfClass("Humanoid"), c and c:FindFirstChild("HumanoidRootPart")
+    end
+
+    local function getMyParts()
+        local c, h, r = getParts(LocalPlayer)
+        return (c and h and r and h.Health > 0) and c or nil, h, r
+    end
+
+    local function clearAnchor()
+        if Combat.CameraAnchor then Combat.CameraAnchor:Destroy(); Combat.CameraAnchor = nil end
+    end
+
+    local function restoreCam()
+        local cam = Workspace.CurrentCamera
+        local _, h = getMyParts()
+        if cam then cam.CameraType = Enum.CameraType.Custom; if h then cam.CameraSubject = h end end
+    end
+
+    local function lockCam()
+        if spyEnabled or not Combat.PlaceCFrame then return end
+        if not Combat.CameraAnchor or not Combat.CameraAnchor.Parent then
+            local p = Instance.new("Part")
+            p.Name, p.Size, p.Transparency, p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Parent =
+                "OriginCamAnchor", Vector3.one, 1, true, false, false, false, Workspace
+            Combat.CameraAnchor = p
+        end
+        Combat.CameraAnchor.CFrame = Combat.PlaceCFrame * CFrame.new(0, 1.5, 0)
+        local cam = Workspace.CurrentCamera
+        if cam then cam.CameraType = Enum.CameraType.Custom; cam.CameraSubject = Combat.CameraAnchor end
+    end
+
+    local function applySpy()
+        if not spyEnabled or not spyTargetUserId or spyTargetUserId == LocalPlayer.UserId then return end
+        local t = Players:GetPlayerByUserId(spyTargetUserId)
+        local _, h, r = getParts(t)
+        local cam = Workspace.CurrentCamera
+        if cam and (h or r) then cam.CameraType = Enum.CameraType.Custom; cam.CameraSubject = h or r end
+    end
+
+    local function setSpyEnabled(enabled)
+        spyEnabled = enabled
+        disconnectAll(spyConnections)
+        if not enabled then
+            if Combat.ActiveMode and Combat.PlaceCFrame then lockCam() else clearAnchor(); restoreCam() end
+            return
+        end
+        applySpy()
+        local t = spyTargetUserId and Players:GetPlayerByUserId(spyTargetUserId)
+        if t and t ~= LocalPlayer then
+            table.insert(spyConnections, t.CharacterAdded:Connect(function(c) c:WaitForChild("Humanoid", 5); if spyEnabled then applySpy() end end))
+        end
+        table.insert(spyConnections, LocalPlayer.CharacterAdded:Connect(function() if spyEnabled then task.defer(applySpy) end end))
+    end
+
+    function Combat:Center()
+        if self.PlaceCFrame then return self.PlaceCFrame.Position end
+        local _, _, r = getMyParts()
+        return r and r.Position or Vector3.zero
+    end
+
+    function Combat:SetRing(enabled)
+        if self.RingConn then self.RingConn:Disconnect(); self.RingConn = nil end
+        if self.Ring then self.Ring:Destroy(); self.Ring = nil end
+        if not enabled then return end
+        local ring = Instance.new("CylinderHandleAdornment")
+        ring.Name, ring.Adornee, ring.Color3, ring.Transparency, ring.Height, ring.Radius =
+            "SilenceRing", Workspace.Terrain, Color3.fromRGB(255, 60, 60), 0.35, 0.1, self.Radius
+        ring.Parent = LocalPlayer:FindFirstChildOfClass("PlayerGui") or Workspace
+        self.Ring = ring
+        self.RingConn = RunService.Heartbeat:Connect(function()
+            local _, h, r = getMyParts()
+            ring.Visible = (h ~= nil and r ~= nil)
+            if ring.Visible then
+                ring.CFrame = CFrame.new(self:Center() - Vector3.yAxis * (h.HipHeight + r.Size.Y / 2 - 0.2)) * CFrame.Angles(math.pi / 2, 0, 0)
+                ring.Radius = self.Radius
+            end
+        end)
+    end
+
+    function Combat:IsProtected(plr)
+        if not plr or plr == LocalPlayer then return true end
+        if self.ActiveMode ~= "killList" then
+            if self.Whitelist[plr.UserId] then return true end
+            if self.ProtectFriends and self.Friends[plr] then return true end
+        end
+        return false
+    end
+
+    function Combat:IsReachable(plr, char)
+        if not char or char:GetAttribute("IsRebirthing") then return false end
+        local m1, m2 = LocalPlayer:FindFirstChild("currentMap"), plr:FindFirstChild("currentMap")
+        if (m1 and PEACEFUL_MAPS[m1.Value]) or (m2 and PEACEFUL_MAPS[m2.Value]) then return false end
+        local myChar = LocalPlayer.Character
+        local inBrawl = char:GetAttribute("LastMapCFrame") ~= nil
+        if myChar and myChar:GetAttribute("LastMapCFrame") ~= nil then
+            return myChar:GetAttribute("InBattle") == true and char:GetAttribute("InBattle") == true
+        end
+        return not inBrawl
+    end
+
+    function Combat:PickTarget()
+        local _, _, myRoot = getMyParts()
+        if not myRoot then return nil end
+        local origin = (self.ActiveMode == "aura") and self:Center() or myRoot.Position
+        local best, bestDist = nil, math.huge
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and not self:IsProtected(plr) then
+                local c, h, r = getParts(plr)
+                if c and h and r and h.Health > 0 and self:IsReachable(plr, c) then
+                    local prot = c:GetAttribute("SpawnProtectedUntil")
+                    local protected = self.SkipProtected and type(prot) == "number" and Workspace:GetServerTimeNow() < prot
+                    local okMode = (self.ActiveMode == "killList" and self.KillList[plr.UserId] == true)
+                        or (self.ActiveMode == "aura" and (r.Position - self:Center()).Magnitude <= self.Radius)
+                        or (self.ActiveMode == "killAll")
+                    if not protected and okMode then
+                        local d = (r.Position - origin).Magnitude
+                        if d < bestDist then best, bestDist = { Player = plr, Character = c, Humanoid = h, Root = r, Wait = math.max((prot or 0) - Workspace:GetServerTimeNow(), 0) }, d end
                     end
                 end
             end
         end
-    end)
-end
-
-local function setModeSwitch(mode, enabled)
-    if switchingModes then return end
-    switchingModes = true
-    if enabled then
-        if mode ~= "killAll" and killAllSwitch then pcall(function() killAllSwitch:Set(false) end) end
-        if mode ~= "killList" and killListSwitch then pcall(function() killListSwitch:Set(false) end) end
-        if mode ~= "aura" and auraSwitch then pcall(function() auraSwitch:Set(false) end) end
-        startCombat(mode)
-    elseif Combat.ActiveMode == mode then
-        stopCombat(true)
+        return best
     end
-    switchingModes = false
-end
 
--- UI Controls
-killAllSwitch = tab:AddSwitch("Auto Kill All", function(v) setModeSwitch("killAll", v) end)
-killAllSwitch:Set(false)
-
-auraSwitch = tab:AddSwitch("Kill Aura", function(v) setModeSwitch("aura", v) end)
-auraSwitch:Set(false)
-
-local showRingSwitch = tab:AddSwitch("Show Ring", function(v)
-    Combat.ShowRing = v
-    Combat:RefreshRing()
-end)
-showRingSwitch:Set(true)
-
-local skipProtectedSwitch = tab:AddSwitch("Skip Spawn Protection", function(v) Combat.SkipProtected = v end)
-skipProtectedSwitch:Set(true)
-
-local spyDropdown = tab:AddDropdown("Spy Player", function(selected)
-    spyTargetLabel = selected
-    local userId = resolveUserId(selected)
-    spyTargetUserId = (userId and userId ~= LocalPlayer.UserId) and userId or nil
-    if spyEnabled then
-        setSpyEnabled(true)
-    end
-end)
-spySwitch = tab:AddSwitch("Spy Target", function(v) setSpyEnabled(v) end)
-spySwitch:Set(false)
-
-local killStatusLabel = tab:AddLabel("Kill List (0): None")
-local function refreshKillLabel()
-    local names = {}
-    for userId, on in pairs(Combat.KillList) do
-        if on then table.insert(names, getDisplayNameForUserId(userId)) end
-    end
-    table.sort(names)
-    killStatusLabel.Text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
-end
-
-local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(selected)
-    local userId = resolveUserId(selected)
-    if userId and userId ~= LocalPlayer.UserId then
-        Combat.KillList[userId] = true
-        refreshKillLabel()
-    end
-end)
-local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", function(selected)
-    local userId = resolveUserId(selected)
-    if userId then
-        Combat.KillList[userId] = nil
-        refreshKillLabel()
-    end
-end)
-tab:AddButton("Clear Kill List", function() table.clear(Combat.KillList); refreshKillLabel() end)
-killListSwitch = tab:AddSwitch("Start Kill List", function(v) setModeSwitch("killList", v) end)
-killListSwitch:Set(false)
-
-local whitelistStatusLabel = tab:AddLabel("Whitelist (0): None")
-local function refreshWhitelistLabel()
-    local names = {}
-    for userId, on in pairs(Combat.Whitelist) do
-        if on then table.insert(names, getDisplayNameForUserId(userId)) end
-    end
-    table.sort(names)
-    whitelistStatusLabel.Text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
-end
-
-local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(selected)
-    local userId = resolveUserId(selected)
-    if userId and userId ~= LocalPlayer.UserId then
-        Combat.Whitelist[userId] = true
-        refreshWhitelistLabel()
-    end
-end)
-local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", function(selected)
-    local userId = resolveUserId(selected)
-    if userId then
-        Combat.Whitelist[userId] = nil
-        refreshWhitelistLabel()
-    end
-end)
-tab:AddButton("Clear Whitelist", function() table.clear(Combat.Whitelist); refreshWhitelistLabel() end)
-
-local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end)
-friendsSwitch:Set(false)
-
-local allDropdowns = {
-    spyDropdown,
-    addKillDropdown,
-    removeKillDropdown,
-    addWhitelistDropdown,
-    removeWhitelistDropdown,
-}
-
-local function refreshPlayers(preferredSpyUserId)
-    local list = {}
-    table.clear(labelToUserId)
-    table.clear(userIdToLabel)
-
-    local preferredLabel = nil
-    local targetId = preferredSpyUserId or spyTargetUserId
-
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then
-            local label = formatPlayerLabel(plr)
-            table.insert(list, label)
-            labelToUserId[label] = plr.UserId
-            userIdToName[plr.UserId] = plr.Name
-            userIdToLabel[plr.UserId] = label
-
-            if targetId and plr.UserId == targetId then
-                preferredLabel = label
-            end
-
-            if Combat.Friends[plr] == nil then
-                local userId = plr.UserId
-                task.spawn(function()
-                    local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, userId)
-                    if ok and plr.Parent == Players then
-                        Combat.Friends[plr] = isFriend
-                    end
-                end)
-            end
+    local function stopCombat(shouldReturn)
+        Combat.ActiveMode, Combat.Target, combatRunning = nil, nil, false
+        Combat:SetRing(false)
+        local place = Combat.PlaceCFrame
+        Combat.PlaceCFrame, Combat.HoverPosition = nil, nil
+        clearAnchor()
+        if not spyEnabled then restoreCam() end
+        local _, _, r = getMyParts()
+        if shouldReturn and place and r then
+            r.CFrame = place
+            r.AssemblyLinearVelocity, r.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
         end
     end
 
-    table.sort(list)
+    local function startCombat(mode)
+        stopCombat(false)
+        Combat.ActiveMode, combatRunning = mode, true
+        Combat:SetRing(Combat.ShowRing and mode == "aura")
+        local _, _, r0 = getMyParts()
+        if r0 then Combat.PlaceCFrame = r0.CFrame; lockCam() end
 
-    for _, dd in ipairs(allDropdowns) do
-        pcall(function()
-            dd:Refresh(list)
+        task.spawn(function()
+            while combatRunning and Combat.ActiveMode == mode do
+                local t = Combat:PickTarget()
+                if not t then
+                    if mode ~= "aura" and Combat.PlaceCFrame and (os.clock() - Combat.KilledAt) < 6 then
+                        if Combat.HoverPosition then
+                            local _, _, mr = getMyParts()
+                            if mr then mr.CFrame = CFrame.new(Combat.HoverPosition); mr.AssemblyLinearVelocity = Vector3.zero end
+                        end
+                        lockCam()
+                    elseif Combat.PlaceCFrame then
+                        stopCombat(true); Combat.ActiveMode, combatRunning = mode, true
+                    end
+                    RunService.Heartbeat:Wait()
+                else
+                    if not Combat.PlaceCFrame then
+                        local _, _, mr = getMyParts()
+                        if mr then Combat.PlaceCFrame = mr.CFrame end
+                    end
+                    local punchAt = 0
+                    while combatRunning and Combat.ActiveMode == mode and t.Humanoid.Health > 0 and t.Root.Parent do
+                        local _, _, mr = getMyParts()
+                        if not mr then break end
+                        local staysClose = (mode == "aura") and (Vector3.new(t.Root.Position.X - mr.Position.X, 0, t.Root.Position.Z - mr.Position.Z).Magnitude <= 18)
+                        if not staysClose then
+                            local h = (LocalPlayer.Character and LocalPlayer.Character:GetAttribute("InBattle")) and 12 or 1000
+                            Combat.HoverPosition = t.Root.Position + Vector3.yAxis * h
+                            mr.CFrame = CFrame.new(Combat.HoverPosition)
+                            mr.AssemblyLinearVelocity, mr.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+                        end
+                        lockCam()
+                        if os.clock() >= punchAt then
+                            punchAt = os.clock() + 0.05
+                            local ev = LocalPlayer:FindFirstChild("muscleEvent")
+                            if ev then pcall(function() ev:FireServer("punch", "rightHand"); ev:FireServer("punch", "leftHand") end) end
+                        end
+                        RunService.Heartbeat:Wait()
+                    end
+                    if t.Humanoid.Health <= 0 then Combat.KilledAt = os.clock() end
+                end
+            end
         end)
     end
 
-    if preferredLabel then
-        spyTargetUserId = targetId
-        spyTargetLabel = preferredLabel
-        if spyDropdown.Set then
-            pcall(function()
-                spyDropdown:Set(preferredLabel)
-            end)
+    local function setModeSwitch(mode, enabled)
+        if switchingModes then return end
+        switchingModes = true
+        if enabled then
+            if mode ~= "killAll" and killAllSwitch then pcall(function() killAllSwitch:Set(false) end) end
+            if mode ~= "killList" and killListSwitch then pcall(function() killListSwitch:Set(false) end) end
+            if mode ~= "aura" and auraSwitch then pcall(function() auraSwitch:Set(false) end) end
+            startCombat(mode)
+        elseif Combat.ActiveMode == mode then
+            stopCombat(true)
         end
+        switchingModes = false
     end
 
-    refreshKillLabel()
-    refreshWhitelistLabel()
-end
+    killAllSwitch = tab:AddSwitch("Auto Kill All", function(v) setModeSwitch("killAll", v) end); killAllSwitch:Set(false)
+    auraSwitch = tab:AddSwitch("Kill Aura", function(v) setModeSwitch("aura", v) end); auraSwitch:Set(false)
+    local showRingSwitch = tab:AddSwitch("Show Ring", function(v) Combat.ShowRing = v; Combat:SetRing(v and Combat.ActiveMode == "aura") end); showRingSwitch:Set(true)
+    local skipProtSwitch = tab:AddSwitch("Skip Spawn Protection", function(v) Combat.SkipProtected = v end); skipProtSwitch:Set(true)
 
-refreshPlayers()
+    local spyDropdown = tab:AddDropdown("Spy Player", function(sel)
+        local uid = resolveUserId(sel)
+        spyTargetUserId = (uid and uid ~= LocalPlayer.UserId) and uid or nil
+        if spyEnabled then setSpyEnabled(true) end
+    end)
+    spySwitch = tab:AddSwitch("Spy Target", function(v) setSpyEnabled(v) end); spySwitch:Set(false)
 
-table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr)
-    task.wait(0.1)
-    userIdToName[plr.UserId] = plr.Name
-    if spyTargetUserId and plr.UserId == spyTargetUserId then
-        refreshPlayers(plr.UserId)
-        if spyEnabled then
-            setSpyEnabled(true)
+    local killLabel = tab:AddLabel("Kill List (0): None")
+    local function refreshKillLabel()
+        local names = {}
+        for uid, on in pairs(Combat.KillList) do
+            if on then table.insert(names, (userIdToName[uid] or tostring(uid)) .. " (" .. uid .. ")") end
         end
-    else
+        table.sort(names)
+        killLabel.Text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
+    end
+
+    local addKillDD = tab:AddDropdown("Add Player to Kill List", function(sel) local u = resolveUserId(sel); if u and u ~= LocalPlayer.UserId then Combat.KillList[u] = true; refreshKillLabel() end end)
+    local remKillDD = tab:AddDropdown("Remove Player from Kill List", function(sel) local u = resolveUserId(sel); if u then Combat.KillList[u] = nil; refreshKillLabel() end end)
+    tab:AddButton("Clear Kill List", function() table.clear(Combat.KillList); refreshKillLabel() end)
+    killListSwitch = tab:AddSwitch("Start Kill List", function(v) setModeSwitch("killList", v) end); killListSwitch:Set(false)
+
+    local wlLabel = tab:AddLabel("Whitelist (0): None")
+    local function refreshWlLabel()
+        local names = {}
+        for uid, on in pairs(Combat.Whitelist) do
+            if on then table.insert(names, (userIdToName[uid] or tostring(uid)) .. " (" .. uid .. ")") end
+        end
+        table.sort(names)
+        wlLabel.Text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
+    end
+
+    local addWlDD = tab:AddDropdown("Add Whitelist Player", function(sel) local u = resolveUserId(sel); if u and u ~= LocalPlayer.UserId then Combat.Whitelist[u] = true; refreshWlLabel() end end)
+    local remWlDD = tab:AddDropdown("Remove Whitelist Player", function(sel) local u = resolveUserId(sel); if u then Combat.Whitelist[u] = nil; refreshWlLabel() end end)
+    tab:AddButton("Clear Whitelist", function() table.clear(Combat.Whitelist); refreshWlLabel() end)
+    local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end); friendsSwitch:Set(false)
+
+    local dropdowns = { spyDropdown, addKillDD, remKillDD, addWlDD, remWlDD }
+    local function refreshPlayers(preferredSpyUserId)
+        local list, preferredLabel = {}, nil
+        table.clear(labelToUserId)
+        local targetId = preferredSpyUserId or spyTargetUserId
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                local lbl = fmtPlr(plr)
+                table.insert(list, lbl)
+                labelToUserId[lbl] = plr.UserId
+                userIdToName[plr.UserId] = plr.Name
+                if targetId and plr.UserId == targetId then preferredLabel = lbl end
+                if Combat.Friends[plr] == nil then
+                    local uid = plr.UserId
+                    task.spawn(function()
+                        local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, uid)
+                        if ok and plr.Parent == Players then Combat.Friends[plr] = isFriend end
+                    end)
+                end
+            end
+        end
+        table.sort(list)
+        for _, dd in ipairs(dropdowns) do pcall(function() dd:Refresh(list) end) end
+        if preferredLabel and spyDropdown.Set then pcall(function() spyDropdown:Set(preferredLabel) end) end
+        refreshKillLabel(); refreshWlLabel()
+    end
+
+    refreshPlayers()
+    table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr)
+        task.wait(0.1)
+        userIdToName[plr.UserId] = plr.Name
+        refreshPlayers(plr.UserId == spyTargetUserId and plr.UserId or spyTargetUserId)
+        if spyEnabled and plr.UserId == spyTargetUserId then setSpyEnabled(true) end
+    end))
+    table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
+        Combat.Friends[plr] = nil
+        if spyTargetUserId == plr.UserId and spyEnabled then disconnectAll(spyConnections) end
+        task.wait(0.1)
         refreshPlayers(spyTargetUserId)
-    end
-end))
-
-table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
-    Combat.Friends[plr] = nil
-    -- Pinapanatili ang KillList, Whitelist, at spyTargetUserId para naka-abang pag rejoin
-    if spyTargetUserId == plr.UserId and spyEnabled then
-        disconnectAll(spyConnections)
-    end
-
-    task.wait(0.1)
-    refreshPlayers(spyTargetUserId)
-end))
+    end))
+end
