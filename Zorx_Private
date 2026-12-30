@@ -1688,7 +1688,7 @@ Tab:AddButton('Reset Calculations', function()
     resetStrengthCalculations()
 end)
 
-local PlacesTab = Window:AddTab("Teleport")
+local PlacesTab = window:AddTab("Teleport")
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
