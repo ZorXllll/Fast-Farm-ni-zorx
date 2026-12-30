@@ -2339,13 +2339,26 @@ end
 
 function Combat:IsFightable(target)
     local _, _, myRoot = getMyCharacterParts()
-    if not myRoot or not target or not target.Root or not target.Root.Parent or target.Humanoid.Health <= 0 then
+    if not myRoot or not target then return false end
+
+    local char = target.Player and target.Player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not char or not hum or not root or hum.Health <= 0 then
         return false
     end
+
+    target.Character = char
+    target.Humanoid = hum
+    target.Root = root
+
     if self.ActiveMode == "killList" and not self.KillList[target.Player.Name] then
         return false
     end
-    return not self:IsProtected(target.Player) and self:IsReachable(target.Player, target.Character)
+    if self.ActiveMode == "aura" and (root.Position - self:Center()).Magnitude > self.Radius then
+        return false
+    end
+    return not self:IsProtected(target.Player) and self:IsReachable(target.Player, char)
 end
 
 function Combat:RememberTool()
@@ -2444,7 +2457,7 @@ function Combat:Fight(target, staysClose)
         RunService.Heartbeat:Wait()
     end
 
-    if target.Humanoid.Health <= 0 then
+    if target.Humanoid and target.Humanoid.Health <= 0 then
         self.KilledAt = os.clock()
     end
     self.Target = nil
@@ -2486,7 +2499,7 @@ local function startCombat(mode)
             local target = Combat:PickTarget()
 
             if not target then
-                local canLinger = Combat.PlaceCFrame ~= nil and (os.clock() - Combat.KilledAt) < HUNT.LingerSeconds
+                local canLinger = mode ~= "aura" and Combat.PlaceCFrame ~= nil and (os.clock() - Combat.KilledAt) < HUNT.LingerSeconds
                 if canLinger then
                     if Combat.HoverPosition then
                         Combat:Hover(Combat.HoverPosition)
@@ -2502,9 +2515,6 @@ local function startCombat(mode)
                 if mode == "aura" then
                     local staysClose = Combat:IsInReach(target.Root)
                     Combat:Fight(target, staysClose)
-                    if Combat.PlaceCFrame then
-                        Combat:Return()
-                    end
                 else
                     if target.Wait > HUNT.DrawNearSeconds then
                         Combat:Hover(Combat:HoverPlace(target.Root))
@@ -2598,24 +2608,67 @@ tab:AddButton("Clear Whitelist", function() table.clear(Combat.Whitelist); refre
 local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end)
 friendsSwitch:Set(false)
 
-local allDropdowns = { spyDropdown, addKillDropdown, removeKillDropdown, addWhitelistDropdown, removeWhitelistDropdown }
-local function addPlayer(plr)
-    if plr == LocalPlayer then return end
-    local lbl = playerLabel(plr)
-    labelToUsername[lbl] = plr.Name
-    for _, dd in ipairs(allDropdowns) do pcall(function() dd:Add(lbl) end) end
-    task.spawn(function()
-        local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, plr.UserId)
-        if ok then Combat.Friends[plr] = isFriend end
-    end)
+local allDropdowns = {
+    spyDropdown,
+    addKillDropdown,
+    removeKillDropdown,
+    addWhitelistDropdown,
+    removeWhitelistDropdown,
+}
+
+local function refreshPlayers()
+    local list = {}
+    table.clear(labelToUsername)
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local lbl = playerLabel(plr)
+            table.insert(list, lbl)
+            labelToUsername[lbl] = plr.Name
+            labelToUsername[plr.Name] = plr.Name
+
+            if Combat.Friends[plr] == nil then
+                task.spawn(function()
+                    local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, plr.UserId)
+                    if ok then
+                        Combat.Friends[plr] = isFriend
+                    end
+                end)
+            end
+        end
+    end
+
+    table.sort(list)
+
+    for _, dd in ipairs(allDropdowns) do
+        pcall(function()
+            dd:Refresh(list)
+        end)
+    end
 end
 
-for _, plr in ipairs(Players:GetPlayers()) do addPlayer(plr) end
-table.insert(playerConnections, Players.PlayerAdded:Connect(function(plr) task.wait(1); addPlayer(plr) end))
+refreshPlayers()
+
+table.insert(playerConnections, Players.PlayerAdded:Connect(function()
+    task.wait(0.1)
+    refreshPlayers()
+end))
+
 table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
     Combat.KillList[plr.Name] = nil
     Combat.Whitelist[plr.Name] = nil
     Combat.Friends[plr] = nil
+
+    if spyTargetName == plr.Name then
+        spyTargetName = nil
+        if spyEnabled then
+            setSpyEnabled(false)
+        end
+    end
+
     refreshKillLabel()
     refreshWhitelistLabel()
+
+    task.wait(0.1)
+    refreshPlayers()
 end))
