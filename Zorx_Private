@@ -614,6 +614,338 @@ end)
 walkOnWaterSwitch:Set(false)
 infiniteJumpSwitch:Set(false)
 
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+local Leaderstats = LocalPlayer:WaitForChild("leaderstats")
+local MachineInUse = LocalPlayer:WaitForChild("machineInUse")
+local CurrentMap = LocalPlayer:WaitForChild("currentMap")
+local MuscleEvent = LocalPlayer:WaitForChild("muscleEvent")
+
+local Events = ReplicatedStorage:WaitForChild("rEvents")
+local MachineRemote = Events:WaitForChild("machineInteractRemote")
+local TravelRemote = Events:WaitForChild("areaTravelRemote")
+
+local MachinesFolder = workspace:WaitForChild("machinesFolder")
+local AreasFolder = workspace:WaitForChild("areaCircles")
+
+local function waitUntil(seconds, condition)
+    local deadline = os.clock() + seconds
+    while not condition() do
+        if os.clock() >= deadline then
+            return false
+        end
+        task.wait()
+    end
+    return true
+end
+
+local function splitWords(name)
+    return (name:gsub("(%l)(%u)", "%1 %2"))
+end
+
+local function safeRequire(path)
+    local ok, mod = pcall(function()
+        local cur = ReplicatedStorage
+        for segment in string.gmatch(path, "[^/]+") do
+            cur = cur:WaitForChild(segment, 5)
+        end
+        return require(cur)
+    end)
+    return ok and mod or nil
+end
+
+local Game = {
+    Mastery = safeRequire("shared/config/GymMasteryConfig"),
+    Functions = safeRequire("shared/modules/GlobalFunctions"),
+    Replicator = safeRequire("packages/ReplicatorClient"),
+}
+
+local Mastery = {
+    Enabled = false,
+    BoardSeconds = 10,
+    SteadyInterval = 1 / 20,
+    Refused = setmetatable({}, { __mode = "k" }),
+}
+
+function Mastery:ReadData(...)
+    if not self.Replicator then
+        return nil
+    end
+    local keys = { ... }
+    local ok, data = pcall(function()
+        self.Data = self.Data or self.Replicator.get("Data")
+        if not self.Data then
+            return nil
+        end
+        if type(self.Data.TryIndex) == "function" then
+            return self.Data:TryIndex(keys)
+        end
+        local cur = self.Data
+        for _, key in keys do
+            if type(cur) ~= "table" then
+                return nil
+            end
+            cur = cur[key]
+        end
+        return cur
+    end)
+    return ok and data or nil
+end
+
+function Mastery:Character()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then
+        return nil
+    end
+    return char, hum, root
+end
+
+function Mastery:MoveTo(cframe)
+    local _, hum, root = self:Character()
+    if not root then
+        return false
+    end
+    if MachineInUse.Value then
+        if hum.SeatPart then
+            hum.Sit = false
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        else
+            pcall(function()
+                MachineRemote:InvokeServer("leaveMachine")
+            end)
+        end
+        waitUntil(1, function()
+            return MachineInUse.Value == nil
+        end)
+    end
+    root.CFrame = cframe
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    return true
+end
+
+function Mastery:AreaOf(name)
+    for _, circle in AreasFolder:GetChildren() do
+        local area = circle:FindFirstChild("areaName")
+        if area and splitWords(area.Value) == name then
+            return circle
+        end
+    end
+    return nil
+end
+
+function Mastery:ExitOf(map)
+    for _, circle in AreasFolder:GetChildren() do
+        local area = circle:FindFirstChild("areaName")
+        if area and area.Value == "Beach" and circle:GetAttribute("MapId") == map then
+            return circle
+        end
+    end
+    return nil
+end
+
+function Mastery:IsInMap(map)
+    local cur = CurrentMap.Value
+    return cur == map or ((map == "" or map == "Beach") and (cur == "" or cur == "Beach"))
+end
+
+function Mastery:TravelTo(map)
+    for _ = 1, 2 do
+        if self:IsInMap(map) then
+            return true
+        end
+        local area = (map == "" or map == "Beach") and self:ExitOf(CurrentMap.Value) or self:AreaOf(splitWords(map))
+        local circle = area and (area:FindFirstChild("circleInner") or area:WaitForChild("circleInner", 5))
+        if not circle or not self:MoveTo(CFrame.new(circle.Position + Vector3.yAxis * 4)) then
+            return false
+        end
+        task.wait(0.3)
+        pcall(function()
+            TravelRemote:InvokeServer("travelToArea", area)
+        end)
+        if waitUntil(3, function()
+            return self:IsInMap(map)
+        end) then
+            task.wait(0.5)
+        end
+    end
+    return self:IsInMap(map)
+end
+
+function Mastery:CanUse(machine)
+    local reqs = machine:FindFirstChild("requirements")
+    if not reqs or #reqs:GetChildren() == 0 or machine:GetAttribute("IsOvercharged") == true then
+        return true
+    end
+    if Game.Functions and Game.Functions.checkIfPlayerCanUseMachine then
+        local ok, can = pcall(Game.Functions.checkIfPlayerCanUseMachine, LocalPlayer, reqs)
+        if ok then
+            return can
+        end
+    end
+    for _, req in reqs:GetChildren() do
+        local stat = Leaderstats:FindFirstChild(req.Name) or LocalPlayer:FindFirstChild(req.Name)
+        if stat and stat.Value >= req.Value then
+            return true
+        end
+    end
+    return false
+end
+
+function Mastery:GymOf(machine)
+    local order = Game.Mastery and Game.Mastery.ORDER or { "Frost", "Mythical", "Eternal", "Legends", "Jungle", "Industrial", "ZeroDegrees" }
+    for _, id in order do
+        local display = Game.Mastery and Game.Mastery.GYMS[id] and Game.Mastery.GYMS[id].DisplayName or `{splitWords(id)} Gym`
+        if machine.Name:find(splitWords(id), 1, true) then
+            return display
+        end
+    end
+    local map = machine:GetAttribute("MapId")
+    return map and splitWords(map) or "Main Island"
+end
+
+function Mastery:BestMachine(gymName)
+    local currentSeat = MachineInUse.Value
+    local currentModel = currentSeat and currentSeat.Parent
+    local best, bestScore
+
+    for _, model in MachinesFolder:GetChildren() do
+        local gain = model:FindFirstChild("strengthGain")
+        local repTime = model:FindFirstChild("repTime")
+        if gain and repTime and self:GymOf(model) == gymName then
+            local inUse = model:GetAttribute("InUseUserId")
+            local occupied = inUse ~= nil and inUse ~= 0 and inUse ~= LocalPlayer.UserId
+            if model == currentModel or (not occupied and os.clock() >= (self.Refused[model] or 0) and self:CanUse(model)) then
+                local score = gain.Value / math.max(repTime.Value, 0.01)
+                if not bestScore or score > bestScore or (score == bestScore and model == currentModel) then
+                    best = model
+                    bestScore = score
+                end
+            end
+        end
+    end
+    return best
+end
+
+function Mastery:Mount(machine)
+    if MachineInUse.Value and MachineInUse.Value.Parent == machine then
+        return true
+    end
+    local seat = machine:FindFirstChild("interactSeat") or machine:WaitForChild("interactSeat", 5)
+    if not seat then
+        return false
+    end
+    for _ = 1, 3 do
+        if not self:Character() then
+            return false
+        end
+        self:MoveTo(seat.CFrame + Vector3.yAxis * 3)
+        task.wait(0.25)
+        local ok, result = pcall(function()
+            return MachineRemote:InvokeServer("useMachine", seat)
+        end)
+        if ok and result and waitUntil(1.5, function()
+            return MachineInUse.Value == seat
+        end) then
+            return true
+        end
+    end
+    self.Refused[machine] = os.clock() + 60
+    return false
+end
+
+function Mastery:NextGym()
+    if not Game.Mastery or not Game.Replicator then
+        return nil
+    end
+    local ok, gym = pcall(function()
+        local raw = self:ReadData("gymMastery")
+        local progress = Game.Mastery.Normalize and Game.Mastery.Normalize(raw) or raw
+        if not progress then
+            return nil
+        end
+        local levels = progress.Levels or progress.levels or {}
+        for _, id in Game.Mastery.ORDER do
+            local gymInfo = Game.Mastery.GYMS[id]
+            local levelVal = levels[id] or 0
+            if gymInfo and levelVal < Game.Mastery.MAX_LEVEL and self:BestMachine(gymInfo.DisplayName) then
+                return gymInfo
+            end
+        end
+        return nil
+    end)
+    return ok and gym or nil
+end
+
+function Mastery:SteadyReps(machine, seconds)
+    local deadline = os.clock() + seconds
+    local nextAt = os.clock()
+    while self.Enabled and os.clock() < deadline and MachineInUse.Value and MachineInUse.Value.Parent == machine do
+        pcall(function()
+            MuscleEvent:FireServer("rep")
+        end)
+        nextAt = math.max(nextAt + self.SteadyInterval, os.clock())
+        task.wait(math.max(0, nextAt - os.clock()))
+    end
+end
+
+local Folder = Tab:AddFolder("Auto Mastery")
+local StatusLabel = Folder:AddLabel("Status: Idle")
+
+local function setLabel(label, text)
+    if label then
+        pcall(function()
+            label.Text = text
+        end)
+    end
+end
+
+local worker
+local Switch = Folder:AddSwitch("Auto Mastery", function(state)
+    Mastery.Enabled = state
+    if state then
+        setLabel(StatusLabel, "Status: Running")
+        worker = task.spawn(function()
+            while Mastery.Enabled do
+                local gym = Mastery:NextGym()
+                if not gym then
+                    setLabel(StatusLabel, "Status: Maxed / Unavailable")
+                    task.wait(2)
+                elseif not Mastery:TravelTo(gym.MapName) then
+                    setLabel(StatusLabel, `Status: Travel failed ({gym.DisplayName})`)
+                    task.wait(5)
+                else
+                    local machine = Mastery:BestMachine(gym.DisplayName)
+                    if machine and Mastery:Mount(machine) then
+                        setLabel(StatusLabel, `Status: Training ({gym.DisplayName})`)
+                        Mastery:SteadyReps(machine, Mastery.BoardSeconds)
+                    else
+                        setLabel(StatusLabel, "Status: No free machine")
+                        task.wait(2)
+                    end
+                end
+            end
+            setLabel(StatusLabel, "Status: Idle")
+        end)
+    elseif worker then
+        task.cancel(worker)
+        worker = nil
+    end
+end)
+
+pcall(function()
+    if Folder.Show then
+        Folder:Show()
+    elseif Folder.Open then
+        Folder:Open()
+    end
+end)
+
 local AutoEquipTools = Tab:AddFolder("Auto Tools")
 
 local Players = game:GetService("Players")
@@ -1356,188 +1688,259 @@ Tab:AddButton('Reset Calculations', function()
     resetStrengthCalculations()
 end)
 
-local teleport = window:AddTab("Teleport")
+local PlacesTab = Window:AddTab("Teleport")
 
-teleport:AddButton("Spawn", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(2, 8, 115)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Spawn",
-        Duration = 0
-    })
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local MachineInUse = LocalPlayer:WaitForChild("machineInUse")
+local CurrentMap = LocalPlayer:WaitForChild("currentMap")
+
+local Events = ReplicatedStorage:WaitForChild("rEvents")
+local MachineRemote = Events:WaitForChild("machineInteractRemote")
+local TravelRemote = Events:WaitForChild("areaTravelRemote")
+
+local AreasFolder = workspace:WaitForChild("areaCircles")
+
+local GOTO = {
+    GymHeight = Vector3.new(0, 4, 0),
+    StreamSeconds = 5,
+    EnchantPos = Vector3.new(71, 11, 420.6),
+    EnchantOffset = Vector3.new(0, 3, 14),
+    Islands = {
+        { Title = "Main Island", Position = Vector3.new(16, 9, 133.8) },
+        { Title = "Beach", Position = Vector3.new(-8, 9, -169) },
+        { Title = "Tiny Island", Position = Vector3.new(-37, 9.2, 1919) },
+        { Title = "Brawl Lava", Position = Vector3.new(4471.00, 119.20, -8836.00) },
+        { Title = "Brawl Desert", Position = Vector3.new(960.00, 17.23, -7398.00) },
+        { Title = "Brawl Regular", Position = Vector3.new(-1849.00, 17.23, -6335.00) },
+    },
+}
+
+local function waitUntil(seconds, condition)
+    local deadline = os.clock() + seconds
+    while not condition() do
+        if os.clock() >= deadline then
+            return false
+        end
+        task.wait()
+    end
+    return true
+end
+
+local function splitWords(name)
+    return (name:gsub("(%l)(%u)", "%1 %2"))
+end
+
+local Teleport = {}
+
+function Teleport:Character()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then
+        return nil
+    end
+    return char, hum, root
+end
+
+function Teleport:LeaveMachine()
+    if not MachineInUse.Value then
+        return
+    end
+    local _, hum = self:Character()
+    if hum and hum.SeatPart then
+        hum.Sit = false
+        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    else
+        pcall(function()
+            MachineRemote:InvokeServer("leaveMachine")
+        end)
+    end
+    waitUntil(1, function()
+        return MachineInUse.Value == nil
+    end)
+end
+
+function Teleport:MoveTo(cframe)
+    local _, _, root = self:Character()
+    if not root then
+        return false
+    end
+    self:LeaveMachine()
+    _, _, root = self:Character()
+    if not root then
+        return false
+    end
+    root.CFrame = cframe
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    return true
+end
+
+function Teleport:IsMainWorld(map)
+    return map == "" or map == "Beach"
+end
+
+function Teleport:IsInMap(map)
+    local cur = CurrentMap.Value
+    return cur == map or (self:IsMainWorld(map) and self:IsMainWorld(cur))
+end
+
+function Teleport:AreaOf(name)
+    for _, circle in AreasFolder:GetChildren() do
+        local area = circle:FindFirstChild("areaName")
+        if area and splitWords(area.Value) == name then
+            return circle
+        end
+    end
+    return nil
+end
+
+function Teleport:ExitOf(map)
+    if not map or map == "" then
+        return nil
+    end
+    for _, circle in AreasFolder:GetChildren() do
+        local area = circle:FindFirstChild("areaName")
+        if area and area.Value == "Beach" and circle:GetAttribute("MapId") == map then
+            return circle
+        end
+    end
+    return nil
+end
+
+function Teleport:TravelTo(map)
+    if not map then
+        return false
+    end
+    for _ = 1, 2 do
+        if self:IsInMap(map) then
+            return true
+        end
+        local area = self:IsMainWorld(map) and self:ExitOf(CurrentMap.Value) or self:AreaOf(splitWords(map))
+        local circle = area and (area:FindFirstChild("circleInner") or area:WaitForChild("circleInner", 5))
+        if not circle or not self:MoveTo(CFrame.new(circle.Position + Vector3.yAxis * 4)) then
+            return false
+        end
+        task.wait(0.3)
+        pcall(function()
+            TravelRemote:InvokeServer("travelToArea", area)
+        end)
+        if waitUntil(3, function()
+            return self:IsInMap(map)
+        end) then
+            task.wait(0.5)
+        end
+    end
+    return self:IsInMap(map)
+end
+
+function Teleport:MapOf(position)
+    local nearest, distance
+    for _, circle in AreasFolder:GetChildren() do
+        local away = (circle:GetPivot().Position - position).Magnitude
+        if not distance or away < distance then
+            nearest = circle
+            distance = away
+        end
+    end
+    if not nearest then
+        return "Beach"
+    end
+    local areaName = nearest:FindFirstChild("areaName")
+    local isExit = areaName and areaName.Value == "Beach"
+    return isExit and nearest:GetAttribute("MapId") or "Beach"
+end
+
+function Teleport:To(cframe, map)
+    map = map or self:MapOf(cframe.Position)
+    local isSeparate = map ~= "Beach" or self:ExitOf(CurrentMap.Value) ~= nil
+    if not self:IsInMap(map) and not self:TravelTo(map) and isSeparate then
+        return false
+    end
+    pcall(function()
+        LocalPlayer:RequestStreamAroundAsync(cframe.Position, GOTO.StreamSeconds)
+    end)
+    return self:MoveTo(cframe)
+end
+
+function Teleport:Gyms()
+    local gyms = {}
+    for _, area in AreasFolder:GetChildren() do
+        local areaName = area:FindFirstChild("areaName")
+        local name = areaName and areaName.Value
+        if name and name ~= "Beach" then
+            local req = area:FindFirstChild("requiredAmount")
+            local ref = area:FindFirstChild("teleportPartRef")
+            table.insert(gyms, {
+                Title = area:GetAttribute("DisplayName") or splitWords(name),
+                Map = area:GetAttribute("MapId"),
+                Name = name,
+                Area = area,
+                Ref = ref and ref.Value or nil,
+                Needed = req and req.Value or 0,
+            })
+        end
+    end
+    table.sort(gyms, function(a, b)
+        if a.Needed ~= b.Needed then
+            return a.Needed < b.Needed
+        end
+        return a.Title < b.Title
+    end)
+    return gyms
+end
+
+function Teleport:ToGym(gym)
+    if gym.Ref and gym.Ref.Parent then
+        return self:To(CFrame.new(gym.Ref.Position + GOTO.GymHeight), gym.Map or "Beach")
+    end
+    return self:TravelTo(gym.Name)
+end
+
+local Destinations = {}
+local DropdownOptions = {}
+
+local function addDestination(name, action)
+    if not Destinations[name] then
+        table.insert(DropdownOptions, name)
+    end
+    Destinations[name] = action
+end
+
+for _, gym in Teleport:Gyms() do
+    addDestination(gym.Title, function()
+        Teleport:ToGym(gym)
+    end)
+end
+
+for _, island in GOTO.Islands do
+    addDestination(island.Title, function()
+        Teleport:To(CFrame.new(island.Position))
+    end)
+end
+
+addDestination("Enchant Machine", function()
+    Teleport:To(CFrame.new(GOTO.EnchantPos + GOTO.EnchantOffset))
 end)
 
-teleport:AddButton("Secret Area", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(1947, 2, 6191)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Secret Area",
-        Duration = 0
-    })
+local SelectedPlace = DropdownOptions[1]
+
+local PlaceDropdown = PlacesTab:AddDropdown("Select Place", function(choice)
+    SelectedPlace = choice
 end)
 
-teleport:AddButton("Tiny Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-34, 7, 1903)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Tiny Island",
-        Duration = 0
-    })
-end)
+for _, option in DropdownOptions do
+    PlaceDropdown:Add(option)
+end
 
-teleport:AddButton("Frozen Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(- 2600.00244, 3.67686558, - 403.884369, 0.0873617008, 1.0482899e-09, 0.99617666, 3.07204253e-08, 1, - 3.7464023e-09, - 0.99617666, 3.09302628e-08, 0.0873617008)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Frozen Island",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Mythical Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(2255, 7, 1071)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Mythical Island",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Hell Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-6768, 7, -1287)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Hell Island",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Legend Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(4604, 991, -3887)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Legend Island",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Muscle King Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-8646, 17, -5738)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Muscle King",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Jungle Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-8659, 6, 2384)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Jungle Island",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Industrial Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-5503.84326, 58.3428574, 4944.12988, -0.00593675114, 2.57352077e-08, -0.999982357, -8.8506269e-09, 1, 2.57882053e-08, 0.999982357, 9.00356945e-09, -0.00593675114)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Industrial Island",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Zero Deegrees Gym", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-5400.00, 46.94, 10622.00)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Zero Deegrees Island",
-        Duration = 0
-    })    
-end)
-
-teleport:AddButton("Brawl Lava", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(4471, 119, -8836)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Brawl Lava",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Brawl Desert", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(960, 17, -7398)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Brawl Desert",
-        Duration = 0
-    })
-end)
-
-teleport:AddButton("Brawl Regular", function()
-    local player = game.Players.LocalPlayer
-    local character = player.Character or player.CharacterAdded:Wait()
-    local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
-    humanoidRootPart.CFrame = CFrame.new(-1849, 20, -6335)
-    
-    game:GetService("StarterGui"):SetCore("SendNotification", {
-        Title = "Teleported",
-        Text = "Teleported To Brawl Regular",
-        Duration = 0
-    })
+PlacesTab:AddButton("Teleport", function()
+    local action = SelectedPlace and Destinations[SelectedPlace]
+    if action then
+        action()
+    end
 end)
 
 local Players = game:GetService("Players")
