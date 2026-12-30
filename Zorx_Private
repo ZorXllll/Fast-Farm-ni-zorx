@@ -2004,6 +2004,10 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
+if not window then
+    warn("Killing tab: window is nil")
+    return
+end
 local tab = window:AddTab("Killing")
 
 local TOOL_NAME = "Punch"
@@ -2049,6 +2053,7 @@ local playerConnections = {}
 local spyConnections = {}
 local combatRunning = false
 local switchingModes = false
+local refreshGeneration = 0
 
 local spyTargetUserId = nil
 local spySelectedLabel = nil
@@ -2069,7 +2074,18 @@ local function formatPlayerLabel(plr)
     return string.format("%s (@%s)", plr.DisplayName, plr.Name)
 end
 
-local function safeRefreshDropdown(dropdown, list)
+local function setLabelText(labelObj, text)
+    if not labelObj then return end
+    pcall(function()
+        if labelObj.Set then
+            labelObj:Set(text)
+        else
+            labelObj.Text = text
+        end
+    end)
+end
+
+local function syncDropdown(dropdown, list, preferredLabel)
     if not dropdown then return end
     pcall(function()
         if dropdown.Refresh then
@@ -2078,15 +2094,13 @@ local function safeRefreshDropdown(dropdown, list)
             dropdown:Update(list)
         end
     end)
-end
-
-local function safeSetDropdown(dropdown, label)
-    if not dropdown or not label then return end
-    pcall(function()
-        if dropdown.Set then
-            dropdown:Set(label)
-        end
-    end)
+    if preferredLabel then
+        pcall(function()
+            if dropdown.Set then
+                dropdown:Set(preferredLabel)
+            end
+        end)
+    end
 end
 
 local function resolvePlayerFromSelection(selection)
@@ -2621,7 +2635,8 @@ local function refreshKillLabel()
         end
     end
     table.sort(names)
-    killStatusLabel.Text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
+    local text = #names == 0 and "Kill List (0): None" or ("Kill List (%d): %s"):format(#names, table.concat(names, ", "))
+    setLabelText(killStatusLabel, text)
 end
 
 local addKillDropdown = tab:AddDropdown("Add Player to Kill List", function(selected)
@@ -2640,7 +2655,10 @@ local removeKillDropdown = tab:AddDropdown("Remove Player from Kill List", funct
         refreshKillLabel()
     end
 end)
-tab:AddButton("Clear Kill List", function() table.clear(Combat.KillList); refreshKillLabel() end)
+tab:AddButton("Clear Kill List", function()
+    Combat.KillList = {}
+    refreshKillLabel()
+end)
 killListSwitch = tab:AddSwitch("Start Kill List", function(v) setModeSwitch("killList", v) end)
 killListSwitch:Set(false)
 
@@ -2654,7 +2672,8 @@ local function refreshWhitelistLabel()
         end
     end
     table.sort(names)
-    whitelistStatusLabel.Text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
+    local text = #names == 0 and "Whitelist (0): None" or ("Whitelist (%d): %s"):format(#names, table.concat(names, ", "))
+    setLabelText(whitelistStatusLabel, text)
 end
 
 local addWhitelistDropdown = tab:AddDropdown("Add Whitelist Player", function(selected)
@@ -2673,7 +2692,10 @@ local removeWhitelistDropdown = tab:AddDropdown("Remove Whitelist Player", funct
         refreshWhitelistLabel()
     end
 end)
-tab:AddButton("Clear Whitelist", function() table.clear(Combat.Whitelist); refreshWhitelistLabel() end)
+tab:AddButton("Clear Whitelist", function()
+    Combat.Whitelist = {}
+    refreshWhitelistLabel()
+end)
 
 local friendsSwitch = tab:AddSwitch("Whitelist Friends", function(v) Combat.ProtectFriends = v end)
 friendsSwitch:Set(false)
@@ -2687,15 +2709,20 @@ local dropdownBindings = {
 }
 
 local function refreshPlayers(preferredUserId)
+    refreshGeneration += 1
+    local gen = refreshGeneration
+
     local list = {}
-    labelToUserId = {}
+    local nextMap = {}
+    local idToLabel = {}
     local preferredLabel = nil
 
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer then
             local label = formatPlayerLabel(plr)
             table.insert(list, label)
-            labelToUserId[label] = plr.UserId
+            nextMap[label] = plr.UserId
+            idToLabel[plr.UserId] = label
             userIdToName[plr.UserId] = plr.Name
 
             if preferredUserId and plr.UserId == preferredUserId then
@@ -2705,7 +2732,7 @@ local function refreshPlayers(preferredUserId)
             if Combat.Friends[plr] == nil then
                 task.spawn(function()
                     local ok, isFriend = pcall(LocalPlayer.IsFriendsWith, LocalPlayer, plr.UserId)
-                    if ok then
+                    if ok and gen == refreshGeneration and plr.Parent then
                         Combat.Friends[plr] = isFriend
                     end
                 end)
@@ -2713,27 +2740,22 @@ local function refreshPlayers(preferredUserId)
         end
     end
 
+    labelToUserId = nextMap
     table.sort(list)
 
     for _, binding in ipairs(dropdownBindings) do
-        safeRefreshDropdown(binding.dropdown, list)
         local prefId = binding.getPreferred()
-        if prefId then
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer and plr.UserId == prefId then
-                    safeSetDropdown(binding.dropdown, formatPlayerLabel(plr))
-                    break
-                end
-            end
-        end
+        local prefLabel = prefId and idToLabel[prefId] or nil
+        syncDropdown(binding.dropdown, list, prefLabel)
     end
 
     if preferredLabel and spyTargetUserId == preferredUserId then
         spySelectedLabel = preferredLabel
-        safeSetDropdown(spyDropdown, preferredLabel)
+        syncDropdown(spyDropdown, list, preferredLabel)
     end
 end
 
+disconnectAll(playerConnections)
 refreshPlayers()
 
 table.insert(playerConnections, Players.PlayerAdded:Connect(function()
