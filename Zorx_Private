@@ -2059,7 +2059,7 @@ function Combat:SetRing(enabled)
  if not enabled then return end
 
  local ring = Instance.new("CylinderHandleAdornment")
- ring.Name = "SilenceRing"
+ ring.Name = "Ring"
  ring.Adornee = workspace.Terrain
  ring.Color3 = Color3.fromRGB(255, 60, 60)
  ring.Transparency = 0.35
@@ -2433,6 +2433,18 @@ killAllSwitch:Set(false)
 
 auraSwitch = KillingTab:AddSwitch("Kill Aura", function(v) setModeSwitch("aura", v) end)
 auraSwitch:Set(false)
+
+local auraRadiusLabel = KillingTab:AddLabel("Kill Aura Radius: " .. tostring(Combat.Radius))
+
+if KillingTab.AddTextBox then
+ KillingTab:AddTextBox("Set Aura Radius (5-1000)", function(txt)
+  local radius = tonumber(txt)
+  if not radius then return end
+  Combat.Radius = math.clamp(radius, 5, 1000)
+  auraRadiusLabel.Text = "Kill Aura Radius: " .. tostring(Combat.Radius)
+  Combat:RefreshRing()
+ end)
+end
 
 local showRingSwitch = KillingTab:AddSwitch("Show Ring", function(v)
  Combat.ShowRing = v
