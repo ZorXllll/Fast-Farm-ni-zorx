@@ -1837,6 +1837,7 @@ local HUNT = {
  BrawlHeight = 12,
  DrawNearSeconds = 0.2,
  LingerSeconds = 6,
+ HopInterval = 0.6,
 }
 
 local PEACEFUL_MAPS = {
@@ -1848,8 +1849,10 @@ local Combat = {
  Whitelist = {},
  KillList = {},
  Friends = setmetatable({}, { __mode = "k" }),
+ LastVisited = {},
+ LastHopAt = -math.huge,
  Radius = 50,
- ProtectFriends= false,
+ ProtectFriends = false,
  SkipProtected = true,
  ShowRing = true,
  KilledAt = -math.huge,
@@ -1980,7 +1983,7 @@ local function lockCameraToSavedPosition()
 end
 
 local function applySpySubject()
- if not spyEnabled or not spyTargetUserId or spyTargetUserId == LocalPlayer.UserId then return end
+ if spyEnabled == false or not spyTargetUserId or spyTargetUserId == LocalPlayer.UserId then return end
  local target = Players:GetPlayerByUserId(spyTargetUserId)
  local _, humanoid, root = getCharacterParts(target)
  local subject = humanoid or root
@@ -2149,12 +2152,21 @@ function Combat:PickTarget()
  if not myRoot then return nil end
 
  local origin = (self.ActiveMode == "aura") and self:Center() or myRoot.Position
- local best, bestDist = nil, math.huge
+ local rotateTargets = (self.ActiveMode == "killAll" or self.ActiveMode == "killList")
+
+ local best, bestScore, bestDist = nil, math.huge, math.huge
  for _, plr in ipairs(Players:GetPlayers()) do
   local target = self:Assess(plr)
   if target and self:AcceptsTarget(target) then
    local dist = (target.Root.Position - origin).Magnitude
-   if dist < bestDist then
+   if rotateTargets then
+    local lastSeen = self.LastVisited[plr.UserId] or -math.huge
+    if lastSeen < bestScore or (lastSeen == bestScore and dist < bestDist) then
+     best = target
+     bestScore = lastSeen
+     bestDist = dist
+    end
+   elseif dist < bestDist then
     best = target
     bestDist = dist
    end
@@ -2281,13 +2293,21 @@ function Combat:Return()
  end
 end
 
-function Combat:Fight(target, staysClose)
+function Combat:Fight(target, staysClose, hopSeconds)
  self:RememberTool()
  self.Target = target
+ if target and target.Player then
+  self.LastVisited[target.Player.UserId] = os.clock()
+ end
+
  local punchAt = 0
+ local hopAt = hopSeconds and (os.clock() + hopSeconds) or math.huge
 
  while self.ActiveMode ~= nil and self:IsFightable(target) do
   local now = os.clock()
+  if now >= hopAt then
+   break
+  end
 
   if not staysClose then
    self:Hover(self:HoverPlace(target.Root))
@@ -2333,6 +2353,8 @@ end
 local function startCombat(mode)
  stopCombat(false)
  Combat.ActiveMode = mode
+ Combat.LastHopAt = -math.huge
+ table.clear(Combat.LastVisited)
  combatRunning = true
  Combat:RefreshRing()
 
@@ -2363,14 +2385,27 @@ local function startCombat(mode)
 
     if mode == "aura" then
      local staysClose = Combat:IsInReach(target.Root)
-     Combat:Fight(target, staysClose)
+     Combat:Fight(target, staysClose, nil)
+    elseif mode == "killAll" then
+     if target.Wait > HUNT.DrawNearSeconds then
+      Combat:Hover(Combat:HoverPlace(target.Root))
+      lockCameraToSavedPosition()
+      RunService.Heartbeat:Wait()
+     else
+      local elapsed = os.clock() - Combat.LastHopAt
+      if elapsed < HUNT.HopInterval then
+       task.wait(HUNT.HopInterval - elapsed)
+      end
+      Combat.LastHopAt = os.clock()
+      Combat:Fight(target, false, HUNT.HopInterval)
+     end
     else
      if target.Wait > HUNT.DrawNearSeconds then
       Combat:Hover(Combat:HoverPlace(target.Root))
       lockCameraToSavedPosition()
       RunService.Heartbeat:Wait()
      else
-      Combat:Fight(target, false)
+      Combat:Fight(target, false, nil)
      end
     end
    end
@@ -2567,6 +2602,7 @@ end))
 
 table.insert(playerConnections, Players.PlayerRemoving:Connect(function(plr)
  Combat.Friends[plr] = nil
+ Combat.LastVisited[plr.UserId] = nil
  if spyTargetUserId == plr.UserId and spyEnabled then
   disconnectAll(spyConnections)
  end
